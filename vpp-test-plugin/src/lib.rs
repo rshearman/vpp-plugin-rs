@@ -581,6 +581,27 @@ fn negative_test_command(
     }
 }
 
+#[vlib_cli_command(
+    path = "rust-test num-threads",
+    short_help = "rust-test num-threads <expected-num-threads>"
+)]
+fn num_threads_test_command(
+    vm: &mut vlib::BarrierHeldMainRef,
+    input: &str,
+) -> Result<(), ErrorStack> {
+    let expected: u32 = input.trim().parse().map_err(|e| {
+        ErrorStack::msg(format!("Invalid expected number of threads {input:?}: {e}"))
+    })?;
+    let num_threads = vm.num_threads();
+    if num_threads != expected {
+        return Err(ErrorStack::msg(format!(
+            "Expected number of threads to be {expected}, but is {num_threads}"
+        )));
+    }
+
+    Ok(())
+}
+
 #[vlib_cli_command(path = "rust-test message", short_help = "rust-test message")]
 fn message_test_command(
     _vm: &mut vlib::BarrierHeldMainRef,
