@@ -542,6 +542,10 @@ class IntegrationTestCase(IntegrationTestBase):
         # at a tab, so "pg0" is parsed as a valid interface name, leaving "foo" as trailing input
         self.cli_verify_response(f"rust-test node {self.pg0.name}\tfoo", f"rust-test node: Invalid interface name {self.pg0.name}\tfoo")
 
+    def test_num_threads(self):
+        """Number of threads"""
+        self.cli_verify_no_response(f"rust-test num-threads {1 + self.get_vpp_worker_count()}")
+
     def test_message(self):
         """Messages"""
         self.cli_verify_no_response("rust-test message")
@@ -780,6 +784,10 @@ class WorkerIntegrationTestCase(IntegrationTestBase):
     # Without workers taking the barrier is a no-op in VPP, and packets are processed on the main
     # thread rather than a worker
     vpp_worker_count = 1
+
+    def test_num_threads(self):
+        """Number of threads, including a worker"""
+        self.cli_verify_no_response("rust-test num-threads 2")
 
     def test_barrier_rw_lock_sync(self):
         """Write the barrier read/write lock, taking the barrier"""
