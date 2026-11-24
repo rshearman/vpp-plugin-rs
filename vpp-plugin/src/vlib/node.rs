@@ -474,6 +474,10 @@ where
     ///
     /// - The caller must ensure that `to` has enough capacity to hold all the buffers
     ///   corresponding to the indices in `from_indices`.
+    /// - For each buffer, the `current_length` bytes starting at the buffer's current data offset
+    ///   must be initialised (see [`BufferRef::current_data`]). This is the case for buffers
+    ///   enqueued to the node by VPP or by Rust code following the preconditions of
+    ///   [`MainRef::buffer_enqueue_to_next`].
     /// - Each buffer's `current_config_index` must be consistent with the `FeatureData` type. If
     ///   they are not known (i.e. because the caller the node isn't being executed in a feature
     ///   arc), FeatureData should be a zero-sized type such as `()`.
