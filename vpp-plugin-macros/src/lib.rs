@@ -848,7 +848,11 @@ pub fn vlib_node(attributes: TokenStream, s: TokenStream) -> TokenStream {
                     name: #name_lit.as_ptr() as *mut ::std::os::raw::c_char,
                     type_: ::vpp_plugin::bindings::vlib_node_type_t_VLIB_NODE_TYPE_INTERNAL,
                     error_counters: <<#ident as ::vpp_plugin::vlib::node::Node>::Errors as ::vpp_plugin::vlib::node::ErrorCounters>::C_DESCRIPTIONS.as_ptr().cast_mut(),
-                    format_trace: #format_trace,
+                    format_trace: {
+                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::TraceData>() <= ::vpp_plugin::vlib::node::TRACE_DATA_MAX_SIZE);
+                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::TraceData>() <= ::vpp_plugin::vlib::node::TRACE_DATA_ALIGN);
+                        #format_trace
+                    },
                     runtime_data: #runtime_data,
                     runtime_data_bytes: {
                         ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() <= ::vpp_plugin::vlib::node::RUNTIME_DATA_SIZE);

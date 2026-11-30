@@ -47,6 +47,25 @@ pub const RUNTIME_DATA_ALIGN: usize = 8;
 pub const RUNTIME_DATA_SIZE: usize = std::mem::size_of::<crate::bindings::vlib_node_runtime_t>()
     - std::mem::offset_of!(crate::bindings::vlib_node_runtime_t, runtime_data);
 
+/// Size of the placeholder buffer VPP returns from `vlib_add_trace` for untraced buffers
+// Ref: vec_validate_aligned (vnet_trace_placeholder, 2048, CLIB_CACHE_LINE_BYTES) in
+// vlib/trace.c, together with the ASSERT in vlib_add_trace_inline that the placeholder can hold
+// the trace data plus a trace header.
+const TRACE_PLACEHOLDER_SIZE: usize = 2048;
+
+/// Maximum size of trace data
+///
+/// When a buffer isn't being traced, VPP's `vlib_add_trace` returns a shared placeholder buffer
+/// instead of a trace record, and that placeholder must also be able to hold a trace header.
+pub const TRACE_DATA_MAX_SIZE: usize =
+    TRACE_PLACEHOLDER_SIZE - std::mem::size_of::<crate::bindings::vlib_trace_header_t>();
+
+/// Maximum alignment of trace data
+///
+/// Trace data immediately follows a `vlib_trace_header_t`, so is only guaranteed to have that
+/// type's alignment.
+pub const TRACE_DATA_ALIGN: usize = std::mem::align_of::<crate::bindings::vlib_trace_header_t>();
+
 /// Trait for defining next nodes of a VPP node
 ///
 /// Typically this trait is implemented automatically using the [`vpp_plugin_macros::NextNodes`]
@@ -610,6 +629,17 @@ pub trait Node {
     //       clib_memset (rt->runtime_data, 0, VLIB_NODE_RUNTIME_DATA_SIZE);
     type RuntimeData: Send + Copy;
     /// Type defining the trace data of this node
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most [`TRACE_DATA_MAX_SIZE`] (2032 bytes). When a buffer isn't
+    ///   being traced, VPP hands out a shared 2048-byte placeholder in place of a trace record,
+    ///   and that must also hold the 16-byte trace header.
+    /// - The alignment must be at most [`TRACE_DATA_ALIGN`] (8 bytes), the alignment of the
+    ///   `vlib_trace_header_t` that the trace data follows.
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_node`] attribute
+    /// macro, and by [`BufferRef::add_trace`] when it is instantiated.
     // Send due to display from main thread, writing from worker threads.
     // Copy because no destructor will be called on TraceData (since it's discard inside VPP
     // code), and Copy is mutually exclusive with implementing the Drop trait. This isn't a
