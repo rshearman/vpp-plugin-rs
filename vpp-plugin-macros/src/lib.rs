@@ -609,7 +609,8 @@ impl Node {
 /// - `name`: (required, string literal) The name of the VPP node.
 /// - `instance`: (required, ident) The instance of the node.
 /// - `runtime_data_default`: (optional, ident) An identifier for a constant value of type
-///   `Node::RuntimeData` to use as the default runtime data for this node.
+///   `Node::RuntimeData` to use as the default runtime data for this node. A value of any
+///   other type is a compile error.
 /// - `format_trace`: (optional, ident) An identifier for a function with the signature
 ///   `fn(&mut MainRef, &mut NodeRef<...>, &TraceData) -> String` to format trace
 ///   data for this node.
@@ -783,7 +784,14 @@ pub fn vlib_node(attributes: TokenStream, s: TokenStream) -> TokenStream {
         let runtime_data = match runtime_data_default {
             Some(runtime_data_default) => {
                 // It would be ideal to use #runtime_data::default() here, but we cannot call that in a const context and we need to here
-                quote!(::std::ptr::addr_of!(#runtime_data_default) as *mut ::std::os::raw::c_void)
+                // VPP copies size_of::<RuntimeData>() bytes from this pointer, so ensure the
+                // default really is a RuntimeData by assigning it to a pointer of that type,
+                // since an `as` cast would accept a pointer to any type.
+                quote::quote_spanned!(runtime_data_default.span()=> {
+                    let runtime_data_default: *const <#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData =
+                        ::std::ptr::addr_of!(#runtime_data_default);
+                    runtime_data_default as *mut ::std::os::raw::c_void
+                })
             }
             None => quote!({
                 ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() == 0, #msg_runtime_data_zero);
@@ -1307,7 +1315,8 @@ pub fn vlib_cli_command(attributes: TokenStream, function: TokenStream) -> Token
 /// - `name`: (required, string literal) The name of the process node
 /// - `instance`: (required, ident) The instance of the node.
 /// - `runtime_data_default`: (optional, ident) An identifier for a constant value of type
-///   `Node::RuntimeData` to use as the default runtime data for this node.
+///   `ProcessNode::RuntimeData` to use as the default runtime data for this node. A value of
+///   any other type is a compile error.
 /// - `log2_stack_bytes`: (optional, integer literal) Log2 of process stack size in bytes.
 ///   Defaults to 0. The value will be set to a minimum value by VPP if smaller.
 ///
@@ -1428,7 +1437,14 @@ pub fn vlib_process_node(attributes: TokenStream, item: TokenStream) -> TokenStr
         let runtime_data = match runtime_data_default {
             Some(runtime_data_default) => {
                 // It would be ideal to use #runtime_data::default() here, but we cannot call that in a const context and we need to here
-                quote!(::std::ptr::addr_of!(#runtime_data_default) as *mut ::std::os::raw::c_void)
+                // VPP copies size_of::<RuntimeData>() bytes from this pointer, so ensure the
+                // default really is a RuntimeData by assigning it to a pointer of that type,
+                // since an `as` cast would accept a pointer to any type.
+                quote::quote_spanned!(runtime_data_default.span()=> {
+                    let runtime_data_default: *const <#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData =
+                        ::std::ptr::addr_of!(#runtime_data_default);
+                    runtime_data_default as *mut ::std::os::raw::c_void
+                })
             }
             None => quote!({
                 ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData>() == 0, #msg_runtime_data_zero);
