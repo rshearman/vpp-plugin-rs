@@ -65,13 +65,27 @@ pub const fn unlikely(b: bool) -> bool {
 /// Compile-time assertion
 ///
 /// Evaluates the given expression at compile time, causing a compilation error if it
-/// evaluates to false.
+/// evaluates to false. Accepts the same arguments as [`assert!`], including an optional
+/// message, which must be usable in a const context.
+///
+/// The assertion expands to an anonymous `const` item, so it may be used at module level or in
+/// statement position. Like any item, it cannot refer to generic parameters of an enclosing
+/// item; for those, use an inline `const { assert!(..) }` block instead.
+///
+/// # Examples
+///
+/// ```
+/// # use vpp_plugin::const_assert;
+/// const_assert!(std::mem::size_of::<u64>() == 8);
+///
+/// fn f() {
+///     const_assert!(std::mem::align_of::<u32>() <= 4, "u32 alignment is too large");
+/// }
+/// # f();
+/// ```
 #[macro_export]
 macro_rules! const_assert {
-    ($x:expr $(,)?) => {
-        const _: [(); 0 - !{
-            const ASSERT: bool = $x;
-            ASSERT
-        } as usize] = [];
+    ($($arg:tt)+) => {
+        const _: () = ::core::assert!($($arg)+);
     };
 }
