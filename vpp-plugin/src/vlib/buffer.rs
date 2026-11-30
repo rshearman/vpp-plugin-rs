@@ -314,8 +314,19 @@ impl<FeatureData> BufferRef<FeatureData> {
         vm: &MainRef,
         node: &NodeRuntimeRef<N>,
     ) -> &mut MaybeUninit<N::TraceData> {
-        // SAFETY: pointers are valid and the uninitialised data that is returned cannot be read
-        // by safe code
+        const {
+            assert!(
+                std::mem::size_of::<N::TraceData>() <= crate::vlib::node::TRACE_DATA_MAX_SIZE,
+                "Node::TraceData is too large"
+            );
+            assert!(
+                std::mem::align_of::<N::TraceData>() <= crate::vlib::node::TRACE_DATA_ALIGN,
+                "Node::TraceData alignment is too large"
+            );
+        }
+        // SAFETY: pointers are valid, the size and alignment of TraceData have been checked
+        // above to be within what VPP provides (including for the untraced placeholder), and
+        // the uninitialised data that is returned cannot be read by safe code
         unsafe {
             &mut *(vlib_add_trace(
                 vm.as_ptr(),
