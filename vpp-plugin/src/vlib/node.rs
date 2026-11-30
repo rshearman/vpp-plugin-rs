@@ -535,18 +535,45 @@ impl<N: ProcessNode> NodeRef<N> {
 /// Trait for defining a VPP node
 pub trait Node {
     /// Type of vector data sent to the node
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be non-zero and at most 255 bytes (`u8::MAX`), since VPP stores it in
+    ///   the `u8` `vector_size` field of the node registration.
+    /// - The alignment must be at most [`FRAME_DATA_ALIGN`].
+    ///
+    /// The upper bounds are checked at compile time by the [`vpp_plugin_macros::vlib_node`]
+    /// attribute macro.
     type Vector;
     /// Type of scalar data sent to the node
     ///
     /// The scalar data is shared between all vector elements in a frame.
     ///
     /// This is rarely used and can be set to `()` if not needed.
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most 65535 bytes (`u16::MAX`), since VPP stores it in the `u16`
+    ///   `scalar_size` field of the node registration.
+    /// - The alignment must be at most [`FRAME_DATA_ALIGN`].
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_node`] attribute
+    /// macro.
     type Scalar;
     /// Type of auxiliary data sent to the node
     ///
     /// The auxiliary data is per-vector.
     ///
     /// This is rarely used and can be set to `()` if not needed.
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most 255 bytes (`u8::MAX`), since VPP stores it in the `u8`
+    ///   `aux_size` field of the node registration.
+    /// - The alignment must be at most [`FRAME_DATA_ALIGN`].
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_node`] attribute
+    /// macro.
     type Aux;
 
     /// Type defining the next nodes of this node
