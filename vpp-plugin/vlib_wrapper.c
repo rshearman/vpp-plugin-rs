@@ -2,6 +2,8 @@
 
 #include "vlib_wrapper.h"
 
+#include <vlib/stats/stats.h>
+
 vlib_global_main_t *
 vlib_helper_get_global_main (void)
 {
@@ -108,6 +110,34 @@ void
 vl_api_helper_send_msg(vl_api_registration_t *rp, u8 *elem)
 {
     vl_api_send_msg(rp, elem);
+}
+
+// The first validate of a named counter registers a stats entry under that name. If the name is
+// already registered, vlib_stats_add_counter_vector/vlib_stats_add_counter_pair_vector return ~0
+// and vlib_validate_*_counter passes that on to vlib_stats_validate without checking it, so
+// check for this case first and return -1 without validating.
+static int vlib_helper_counter_name_in_use(void *counters, char *name, char *stat_segment_name)
+{
+    char *n = stat_segment_name ? stat_segment_name : name;
+
+    return counters == 0 && n != 0 &&
+        vlib_stats_find_entry_index("%s", n) != STAT_SEGMENT_INDEX_INVALID;
+}
+
+int vlib_helper_validate_simple_counter(vlib_simple_counter_main_t *cm, u32 index)
+{
+    if (vlib_helper_counter_name_in_use(cm->counters, cm->name, cm->stat_segment_name))
+        return -1;
+    vlib_validate_simple_counter(cm, index);
+    return 0;
+}
+
+int vlib_helper_validate_combined_counter(vlib_combined_counter_main_t *cm, u32 index)
+{
+    if (vlib_helper_counter_name_in_use(cm->counters, cm->name, cm->stat_segment_name))
+        return -1;
+    vlib_validate_combined_counter(cm, index);
+    return 0;
 }
 
 void vlib_helper_zero_simple_counter(vlib_simple_counter_main_t *cm, u32 index)

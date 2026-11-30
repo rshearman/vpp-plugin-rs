@@ -8765,6 +8765,18 @@ unsafe extern "C" {
     pub fn vl_api_helper_send_msg(rp: *mut vl_api_registration_t, elem: *mut u8_);
 }
 unsafe extern "C" {
+    pub fn vlib_helper_validate_simple_counter(
+        cm: *mut vlib_simple_counter_main_t,
+        index: u32_,
+    ) -> ::std::os::raw::c_int;
+}
+unsafe extern "C" {
+    pub fn vlib_helper_validate_combined_counter(
+        cm: *mut vlib_combined_counter_main_t,
+        index: u32_,
+    ) -> ::std::os::raw::c_int;
+}
+unsafe extern "C" {
     pub fn vlib_helper_zero_simple_counter(cm: *mut vlib_simple_counter_main_t, index: u32_);
 }
 unsafe extern "C" {

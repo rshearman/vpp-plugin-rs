@@ -4,7 +4,7 @@
 
 use std::{
     cell::UnsafeCell,
-    ffi::{CStr, CString},
+    ffi::{CStr, CString, c_char},
     mem::ManuallyDrop,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -12,13 +12,34 @@ use std::{
 use crate::{
     bindings::{
         vlib_combined_counter_main_t, vlib_counter_t, vlib_free_combined_counter,
-        vlib_free_simple_counter, vlib_helper_zero_combined_counter,
+        vlib_free_simple_counter, vlib_helper_validate_combined_counter,
+        vlib_helper_validate_simple_counter, vlib_helper_zero_combined_counter,
         vlib_helper_zero_simple_counter, vlib_simple_counter_main_t,
-        vlib_validate_combined_counter, vlib_validate_simple_counter,
     },
     vlib::{BarrierHeldMainRef, MainRef},
     vppinfra,
 };
+
+/// Panics reporting that the stats segment name of a counter is already registered
+///
+/// # Safety
+///
+/// `name` and `stat_segment_name` must be the corresponding fields of an initialised counter
+/// main struct, at least one of which is non-null.
+#[cold]
+#[inline(never)]
+unsafe fn stats_name_in_use(name: *const c_char, stat_segment_name: *const c_char) -> ! {
+    // This mirrors the name selection done by vlib_validate_*_counter
+    let name = if stat_segment_name.is_null() {
+        name
+    } else {
+        stat_segment_name
+    };
+    // SAFETY: the caller guarantees that the chosen pointer is a non-null pointer to a
+    // nul-terminated string that lives as long as the counter
+    let name = unsafe { CStr::from_ptr(name) };
+    panic!("counter stats segment name {name:?} is already registered");
+}
 
 /// Per-thread, per-object simple counters
 pub struct SimpleCounter {
@@ -78,13 +99,21 @@ impl SimpleCounter {
     /// Note that no checks are performed to ensure that the index isn't already in use, but it
     /// doesn't result in unsoundness if the same value is allocated for an already-allocated and
     /// not dropped index.
+    ///
+    /// # Panics
+    ///
+    /// Panics if this is the first index allocated for this counter and another counter (or
+    /// other stats entry) is already registered under the same stats segment name.
     pub fn allocate_index(&self, _vm: &BarrierHeldMainRef, index: u32) -> SimpleCounterIndex<'_> {
         // SAFETY: self.counter is correctly initialised, the fact that the barrier is held
         // (which can only be done from the main thread) guaranteed that no other threads are
         // using the counters vector when it is potentially grown in size, and the zero without
         // using atomics is safe for the same reason.
         unsafe {
-            vlib_validate_simple_counter(self.counter.get(), index);
+            if vlib_helper_validate_simple_counter(self.counter.get(), index) != 0 {
+                let counter = &*self.counter.get();
+                stats_name_in_use(counter.name, counter.stat_segment_name);
+            }
             vlib_helper_zero_simple_counter(self.counter.get(), index);
             SimpleCounterIndex::from_parts(self, index)
         }
@@ -279,13 +308,21 @@ impl CombinedCounter {
     /// Note that no checks are performed to ensure that the index isn't already in use, but it
     /// doesn't result in unsoundness if the same value is allocated for an already-allocated and
     /// not dropped index.
+    ///
+    /// # Panics
+    ///
+    /// Panics if this is the first index allocated for this counter and another counter (or
+    /// other stats entry) is already registered under the same stats segment name.
     pub fn allocate_index(&self, _vm: &BarrierHeldMainRef, index: u32) -> CombinedCounterIndex<'_> {
         // SAFETY: self.counter is correctly initialised, the fact that the barrier is held
         // (which can only be done from the main thread) guaranteed that no other threads are
         // using the counters vector when it is potentially grown in size, and the zero without
         // using atomics is safe for the same reason.
         unsafe {
-            vlib_validate_combined_counter(self.counter.get(), index);
+            if vlib_helper_validate_combined_counter(self.counter.get(), index) != 0 {
+                let counter = &*self.counter.get();
+                stats_name_in_use(counter.name, counter.stat_segment_name);
+            }
             vlib_helper_zero_combined_counter(self.counter.get(), index);
             CombinedCounterIndex::from_parts(self, index)
         }
