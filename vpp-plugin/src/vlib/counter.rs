@@ -3,6 +3,7 @@
 //! Optimised counters suitable for use in node functions.
 
 use std::{
+    cell::UnsafeCell,
     ffi::CString,
     mem::ManuallyDrop,
     sync::atomic::{AtomicU64, Ordering},
@@ -21,7 +22,7 @@ use crate::{
 
 /// Per-thread, per-object simple counters
 pub struct SimpleCounter {
-    counter: vlib_simple_counter_main_t,
+    counter: UnsafeCell<vlib_simple_counter_main_t>,
 }
 
 impl SimpleCounter {
@@ -30,12 +31,12 @@ impl SimpleCounter {
         let name_cstr = CString::new(name).unwrap();
         let stats_segment_name_cstr = CString::new(stat_segment_name).unwrap();
         Self {
-            counter: vlib_simple_counter_main_t {
+            counter: UnsafeCell::new(vlib_simple_counter_main_t {
                 counters: std::ptr::null_mut(),
                 name: name_cstr.into_raw(),
                 stat_segment_name: stats_segment_name_cstr.into_raw(),
                 stats_entry_index: 0,
-            },
+            }),
         }
     }
 
@@ -52,10 +53,23 @@ impl SimpleCounter {
         // using the counters vector when it is potentially grown in size, and the zero without
         // using atomics is safe for the same reason.
         unsafe {
-            vlib_validate_simple_counter(std::ptr::addr_of!(self.counter).cast_mut(), index);
-            vlib_helper_zero_simple_counter(std::ptr::addr_of!(self.counter).cast_mut(), index);
+            vlib_validate_simple_counter(self.counter.get(), index);
+            vlib_helper_zero_simple_counter(self.counter.get(), index);
             SimpleCounterIndex::from_parts(self, index)
         }
+    }
+
+    /// Returns the raw per-thread counters vector
+    ///
+    /// The outer VPP vector is indexed by thread index, and each element points to a VPP vector
+    /// of counter values indexed by counter index. The pointer is null until the first index has
+    /// been allocated, and may change each time an index is allocated.
+    #[inline(always)]
+    fn counters(&self) -> *mut *mut u64 {
+        // SAFETY: `self.counter.get()` points to an initialised value, and this read of `counters`
+        // can't race with a write: the only writer is `allocate_index`, which requires the barrier
+        // to be held, so no other thread can be running this concurrently.
+        unsafe { (*self.counter.get()).counters }
     }
 }
 
@@ -64,9 +78,10 @@ impl Drop for SimpleCounter {
         // SAFETY: `self.counter` is correctly initialised and both `self.counter.name` and
         // `self.counter.stat_segment_name` are pointers created from `CString`s
         unsafe {
-            let _name_cstr = CString::from_raw(self.counter.name);
-            let _stat_segment_name_cstr = CString::from_raw(self.counter.stat_segment_name);
-            vlib_free_simple_counter(std::ptr::addr_of_mut!(self.counter));
+            let _name_cstr = CString::from_raw((*self.counter.get()).name);
+            let _stat_segment_name_cstr =
+                CString::from_raw((*self.counter.get()).stat_segment_name);
+            vlib_free_simple_counter(self.counter.get());
         }
     }
 }
@@ -109,7 +124,7 @@ impl<'counter> SimpleCounterIndex<'counter> {
         // SAFETY: worker threads cannot be added after VPP has initialised and creation
         // preconditions ensure `self.index` is valid
         unsafe {
-            let this_thread_counters = *self.counter.counter.counters.add(thread_index as usize);
+            let this_thread_counters = *self.counter.counters().add(thread_index as usize);
 
             this_thread_counters.add(self.index as usize)
         }
@@ -134,10 +149,7 @@ impl<'counter> SimpleCounterIndex<'counter> {
     pub unsafe fn zero(&self) {
         // SAFETY: no concurrent writers
         unsafe {
-            vlib_helper_zero_simple_counter(
-                std::ptr::addr_of!(self.counter.counter).cast_mut(),
-                self.index,
-            );
+            vlib_helper_zero_simple_counter(self.counter.counter.get(), self.index);
         }
     }
 
@@ -148,8 +160,7 @@ impl<'counter> SimpleCounterIndex<'counter> {
         // Note: vlib_get_simple_counter doesn't use an atomic load and so isn't sound with
         // concurrent writers.
         unsafe {
-            let per_thread_counters =
-                vppinfra::vec::VecRef::from_raw(self.counter.counter.counters);
+            let per_thread_counters = vppinfra::vec::VecRef::from_raw(self.counter.counters());
             per_thread_counters
                 .iter()
                 .fold(0u64, |sum, counter_by_index| {
@@ -178,7 +189,7 @@ pub struct CombinedCount {
 
 /// Per-thread, per-object combined packets and bytes counters
 pub struct CombinedCounter {
-    counter: vlib_combined_counter_main_t,
+    counter: UnsafeCell<vlib_combined_counter_main_t>,
 }
 
 impl CombinedCounter {
@@ -187,12 +198,12 @@ impl CombinedCounter {
         let name_cstr = CString::new(name).unwrap();
         let stats_segment_name_cstr = CString::new(stat_segment_name).unwrap();
         Self {
-            counter: vlib_combined_counter_main_t {
+            counter: UnsafeCell::new(vlib_combined_counter_main_t {
                 counters: std::ptr::null_mut(),
                 name: name_cstr.into_raw(),
                 stat_segment_name: stats_segment_name_cstr.into_raw(),
                 stats_entry_index: 0,
-            },
+            }),
         }
     }
 
@@ -209,10 +220,23 @@ impl CombinedCounter {
         // using the counters vector when it is potentially grown in size, and the zero without
         // using atomics is safe for the same reason.
         unsafe {
-            vlib_validate_combined_counter(std::ptr::addr_of!(self.counter).cast_mut(), index);
-            vlib_helper_zero_combined_counter(std::ptr::addr_of!(self.counter).cast_mut(), index);
+            vlib_validate_combined_counter(self.counter.get(), index);
+            vlib_helper_zero_combined_counter(self.counter.get(), index);
             CombinedCounterIndex::from_parts(self, index)
         }
+    }
+
+    /// Returns the raw per-thread counters vector
+    ///
+    /// The outer VPP vector is indexed by thread index, and each element points to a VPP vector
+    /// of packet and byte counts indexed by counter index. The pointer is null until the first
+    /// index has been allocated, and may change each time an index is allocated.
+    #[inline(always)]
+    fn counters(&self) -> *mut *mut vlib_counter_t {
+        // SAFETY: `self.counter.get()` points to an initialised value, and this read of `counters`
+        // can't race with a write: the only writer is `allocate_index`, which requires the barrier
+        // to be held, so no other thread can be running this concurrently.
+        unsafe { (*self.counter.get()).counters }
     }
 }
 
@@ -221,9 +245,10 @@ impl Drop for CombinedCounter {
         // SAFETY: `self.counter` is correctly initialised and both `self.counter.name` and
         // `self.counter.stat_segment_name` are pointers created from `CString`s
         unsafe {
-            let _name_cstr = CString::from_raw(self.counter.name);
-            let _stat_segment_name_cstr = CString::from_raw(self.counter.stat_segment_name);
-            vlib_free_combined_counter(std::ptr::addr_of_mut!(self.counter));
+            let _name_cstr = CString::from_raw((*self.counter.get()).name);
+            let _stat_segment_name_cstr =
+                CString::from_raw((*self.counter.get()).stat_segment_name);
+            vlib_free_combined_counter(self.counter.get());
         }
     }
 }
@@ -266,7 +291,7 @@ impl<'counter> CombinedCounterIndex<'counter> {
         // SAFETY: worker threads cannot be added after VPP has initialised and creation
         // preconditions ensure `self.index` is valid
         unsafe {
-            let this_thread_counters = *self.counter.counter.counters.add(thread_index as usize);
+            let this_thread_counters = *self.counter.counters().add(thread_index as usize);
 
             this_thread_counters.add(self.index as usize)
         }
@@ -295,10 +320,7 @@ impl<'counter> CombinedCounterIndex<'counter> {
     pub unsafe fn zero(&self) {
         // SAFETY: no concurrent writers
         unsafe {
-            vlib_helper_zero_combined_counter(
-                std::ptr::addr_of!(self.counter.counter).cast_mut(),
-                self.index,
-            );
+            vlib_helper_zero_combined_counter(self.counter.counter.get(), self.index);
         }
     }
 
@@ -309,8 +331,7 @@ impl<'counter> CombinedCounterIndex<'counter> {
         // Note: vlib_get_combined_counter doesn't use an atomic load and so isn't sound with
         // concurrent writers.
         unsafe {
-            let per_thread_counters =
-                vppinfra::vec::VecRef::from_raw(self.counter.counter.counters);
+            let per_thread_counters = vppinfra::vec::VecRef::from_raw(self.counter.counters());
             per_thread_counters.iter().fold(
                 CombinedCount {
                     packets: 0,
