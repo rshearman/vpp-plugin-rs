@@ -14,6 +14,13 @@ use crate::{
     vnet::{error::VnetError, types::SwIfIndex},
 };
 
+/// Maximum alignment of feature data
+///
+/// Feature data is stored in VPP's feature config heap, which is a vector of `u32` words with
+/// each feature's data starting at an arbitrary word offset, so it is only guaranteed `u32`
+/// alignment.
+pub const FEATURE_DATA_ALIGN: usize = std::mem::align_of::<u32>();
+
 /// Registration information for a VPP feature
 ///
 /// This is typically created automatically using the [`crate::vnet_feature_init`] macro.
@@ -40,6 +47,12 @@ impl<FeatureConfig> FeatureRegistration<FeatureConfig> {
         mut feat: vnet_feature_registration_t,
         node: &'static NodeRegistration<N, N_NEXT_NODES>,
     ) -> Self {
+        const {
+            assert!(
+                std::mem::align_of::<FeatureConfig>() <= FEATURE_DATA_ALIGN,
+                "Node::FeatureData alignment is too large"
+            );
+        }
         feat.node_name = node.name_ptr().cast_mut();
         Self {
             feat: UnsafeCell::new(feat),
