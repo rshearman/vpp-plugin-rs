@@ -2,7 +2,6 @@
 //!
 
 use futures::future::{Either, select};
-use lazy_static::lazy_static;
 use std::{
     collections::HashSet,
     fmt,
@@ -164,13 +163,6 @@ fn increment_drop_counter_cached(
 
 static TEST_NODE: TestNode = TestNode::new();
 
-lazy_static! {
-    static ref SIMPLE_COUNTER: SimpleCounter =
-        SimpleCounter::new("test-simple", "/net/test/simple");
-    static ref COMBINED_COUNTER: CombinedCounter =
-        CombinedCounter::new("test-combined", "/net/test/combined");
-}
-
 #[vlib_node(
     name = "test",
     instance = TEST_NODE,
@@ -179,12 +171,16 @@ lazy_static! {
 )]
 struct TestNode {
     udp_src_port_deny_policy: BarrierRwLock<Option<u16>>,
+    simple_counter: SimpleCounter,
+    combined_counter: CombinedCounter,
 }
 
 impl TestNode {
     const fn new() -> Self {
         Self {
             udp_src_port_deny_policy: BarrierRwLock::new(None),
+            simple_counter: SimpleCounter::new_static(c"test-simple", c"/net/test/simple"),
+            combined_counter: CombinedCounter::new_static(c"test-combined", c"/net/test/combined"),
         }
     }
 }
@@ -237,15 +233,13 @@ impl vlib::node::Node for TestNode {
                                 TestNextNode::Drop.into()
                             }
                             5 => {
-                                SimpleCounterIndex::from_parts(&SIMPLE_COUNTER, 0).increment(vm, 1);
+                                SimpleCounterIndex::from_parts(&TEST_NODE.simple_counter, 0)
+                                    .increment(vm, 1);
                                 FeatureNextNode::NextFeature
                             }
                             6 => {
-                                CombinedCounterIndex::from_parts(&COMBINED_COUNTER, 0).increment(
-                                    vm,
-                                    1,
-                                    b0.length_in_chain(vm),
-                                );
+                                CombinedCounterIndex::from_parts(&TEST_NODE.combined_counter, 0)
+                                    .increment(vm, 1, b0.length_in_chain(vm));
                                 FeatureNextNode::NextFeature
                             }
                             7 => {
@@ -660,62 +654,87 @@ fn message_test_command(
     Ok(())
 }
 
-#[vlib_cli_command(
-    path = "rust-test counter",
-    short_help = "rust-test counter <simple|combined>"
-)]
-fn counter_test_command(vm: &mut vlib::BarrierHeldMainRef, input: &str) -> Result<(), ErrorStack> {
-    if input == "simple" {
-        let counter = SimpleCounter::new("ut-simple", "/net/ut/simple");
-        let counter_index = counter.allocate_index(vm, 0);
-        let (counter_ref, index) = counter_index.into_parts();
-        let counter_index = unsafe { SimpleCounterIndex::from_parts(counter_ref, index) };
-        counter_index.increment(vm, 1);
-        let counter_val = counter_index.get(vm);
-        if counter_val != 1 {
-            return Err(ErrorStack::msg(format!(
-                "Expected counter value to be 1 instead of {}",
-                counter_val
-            )));
-        }
-        unsafe {
-            counter_index.zero();
-        }
-        let counter_val = counter_index.get(vm);
-        if counter_val != 0 {
-            return Err(ErrorStack::msg(format!(
-                "Expected counter value to be 0 instead of {}",
-                counter_val
-            )));
-        }
-    } else if input == "combined" {
-        let counter = CombinedCounter::new("ut-combined", "/net/ut/combined");
-        let counter_index = counter.allocate_index(vm, 0);
-        let (counter_ref, index) = counter_index.into_parts();
-        let counter_index = unsafe { CombinedCounterIndex::from_parts(counter_ref, index) };
-        counter_index.increment(vm, 1, 64); // Increment by 1 packet and 64 bytes
-        let counter_val = counter_index.get(vm);
-        if counter_val.packets != 1 || counter_val.bytes != 64 {
-            return Err(ErrorStack::msg(format!(
-                "Expected counter value to be (1, 64) instead of ({}, {})",
-                counter_val.packets, counter_val.bytes
-            )));
-        }
-        unsafe {
-            counter_index.zero();
-        }
-        let counter_val = counter_index.get(vm);
-        if counter_val.packets != 0 || counter_val.bytes != 0 {
-            return Err(ErrorStack::msg(format!(
-                "Expected counter value to be (0, 0) instead of ({}, {})",
-                counter_val.packets, counter_val.bytes
-            )));
-        }
-    } else {
-        return Err(ErrorStack::msg(format!("Unrecognised input {}", input)));
+fn test_simple_counter(
+    vm: &mut vlib::BarrierHeldMainRef,
+    counter: &SimpleCounter,
+) -> Result<(), ErrorStack> {
+    let counter_index = counter.allocate_index(vm, 0);
+    let (counter_ref, index) = counter_index.into_parts();
+    let counter_index = unsafe { SimpleCounterIndex::from_parts(counter_ref, index) };
+    counter_index.increment(vm, 1);
+    let counter_val = counter_index.get(vm);
+    if counter_val != 1 {
+        return Err(ErrorStack::msg(format!(
+            "Expected counter value to be 1 instead of {}",
+            counter_val
+        )));
+    }
+    unsafe {
+        counter_index.zero();
+    }
+    let counter_val = counter_index.get(vm);
+    if counter_val != 0 {
+        return Err(ErrorStack::msg(format!(
+            "Expected counter value to be 0 instead of {}",
+            counter_val
+        )));
     }
 
     Ok(())
+}
+
+fn test_combined_counter(
+    vm: &mut vlib::BarrierHeldMainRef,
+    counter: &CombinedCounter,
+) -> Result<(), ErrorStack> {
+    let counter_index = counter.allocate_index(vm, 0);
+    let (counter_ref, index) = counter_index.into_parts();
+    let counter_index = unsafe { CombinedCounterIndex::from_parts(counter_ref, index) };
+    counter_index.increment(vm, 1, 64); // Increment by 1 packet and 64 bytes
+    let counter_val = counter_index.get(vm);
+    if counter_val.packets != 1 || counter_val.bytes != 64 {
+        return Err(ErrorStack::msg(format!(
+            "Expected counter value to be (1, 64) instead of ({}, {})",
+            counter_val.packets, counter_val.bytes
+        )));
+    }
+    unsafe {
+        counter_index.zero();
+    }
+    let counter_val = counter_index.get(vm);
+    if counter_val.packets != 0 || counter_val.bytes != 0 {
+        return Err(ErrorStack::msg(format!(
+            "Expected counter value to be (0, 0) instead of ({}, {})",
+            counter_val.packets, counter_val.bytes
+        )));
+    }
+
+    Ok(())
+}
+
+#[vlib_cli_command(
+    path = "rust-test counter",
+    short_help = "rust-test counter <simple|simple-static|combined|combined-static>"
+)]
+fn counter_test_command(vm: &mut vlib::BarrierHeldMainRef, input: &str) -> Result<(), ErrorStack> {
+    // The *-static variants construct the counter at runtime, rather than in a static
+    // initialiser, so that coverage picks up the new_static constructors and the drop of a
+    // counter that doesn't own its name strings.
+    match input {
+        "simple" => test_simple_counter(vm, &SimpleCounter::new("ut-simple", "/net/ut/simple")),
+        "simple-static" => test_simple_counter(
+            vm,
+            &SimpleCounter::new_static(c"ut-simple-static", c"/net/ut/simple-static"),
+        ),
+        "combined" => {
+            test_combined_counter(vm, &CombinedCounter::new("ut-combined", "/net/ut/combined"))
+        }
+        "combined-static" => test_combined_counter(
+            vm,
+            &CombinedCounter::new_static(c"ut-combined-static", c"/net/ut/combined-static"),
+        ),
+        _ => Err(ErrorStack::msg(format!("Unrecognised input {}", input))),
+    }
 }
 
 impl std::fmt::Debug for test_types_api::TestIp4Address {
@@ -1452,8 +1471,8 @@ impl vlib::ProcessNode for TestProcessNode {
 #[vlib_init_function]
 fn test_init(vm: &mut vlib::BarrierHeldMainRef) -> Result<(), ErrorStack> {
     test_api::test_register_messages::<ApiHandler>();
-    SIMPLE_COUNTER.allocate_index(vm, 0);
-    COMBINED_COUNTER.allocate_index(vm, 0);
+    TEST_NODE.simple_counter.allocate_index(vm, 0);
+    TEST_NODE.combined_counter.allocate_index(vm, 0);
 
     Ok(())
 }

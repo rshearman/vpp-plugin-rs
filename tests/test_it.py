@@ -549,7 +549,9 @@ class IntegrationTestCase(IntegrationTestBase):
     def test_counters(self):
         """Counters"""
         self.cli_verify_no_response(f"rust-test counter simple")
+        self.cli_verify_no_response(f"rust-test counter simple-static")
         self.cli_verify_no_response(f"rust-test counter combined")
+        self.cli_verify_no_response(f"rust-test counter combined-static")
 
     def test_type_in_message(self):
         """API with type nested in message"""

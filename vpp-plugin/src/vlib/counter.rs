@@ -4,7 +4,7 @@
 
 use std::{
     cell::UnsafeCell,
-    ffi::CString,
+    ffi::{CStr, CString},
     mem::ManuallyDrop,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -23,6 +23,7 @@ use crate::{
 /// Per-thread, per-object simple counters
 pub struct SimpleCounter {
     counter: UnsafeCell<vlib_simple_counter_main_t>,
+    owned_strs: bool,
 }
 
 impl SimpleCounter {
@@ -37,6 +38,34 @@ impl SimpleCounter {
                 stat_segment_name: stats_segment_name_cstr.into_raw(),
                 stats_entry_index: 0,
             }),
+            owned_strs: true,
+        }
+    }
+
+    /// Create a new `SimpleCounter` with static names
+    ///
+    /// Similar to [`Self::new`], but can be used in const contexts.
+    ///
+    /// The counter must be stored in a `static` or some other long-lived location, never a
+    /// `const`. Each use of a `const` creates a new temporary counter that is dropped at the end
+    /// of the statement, freeing any indices allocated through it.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use vpp_plugin::vlib::counter::SimpleCounter;
+    ///
+    /// static COUNTER: SimpleCounter = SimpleCounter::new_static(c"test", c"/net/test/simple");
+    /// ```
+    pub const fn new_static(name: &'static CStr, stat_segment_name: &'static CStr) -> Self {
+        Self {
+            counter: UnsafeCell::new(vlib_simple_counter_main_t {
+                counters: std::ptr::null_mut(),
+                name: name.as_ptr().cast_mut(),
+                stat_segment_name: stat_segment_name.as_ptr().cast_mut(),
+                stats_entry_index: 0,
+            }),
+            owned_strs: false,
         }
     }
 
@@ -76,11 +105,14 @@ impl SimpleCounter {
 impl Drop for SimpleCounter {
     fn drop(&mut self) {
         // SAFETY: `self.counter` is correctly initialised and both `self.counter.name` and
-        // `self.counter.stat_segment_name` are pointers created from `CString`s
+        // `self.counter.stat_segment_name` are pointers created from `CString`s if
+        // `self.owned_strs` is set
         unsafe {
-            let _name_cstr = CString::from_raw((*self.counter.get()).name);
-            let _stat_segment_name_cstr =
-                CString::from_raw((*self.counter.get()).stat_segment_name);
+            if self.owned_strs {
+                let _name_cstr = CString::from_raw((*self.counter.get()).name);
+                let _stat_segment_name_cstr =
+                    CString::from_raw((*self.counter.get()).stat_segment_name);
+            }
             vlib_free_simple_counter(self.counter.get());
         }
     }
@@ -190,6 +222,7 @@ pub struct CombinedCount {
 /// Per-thread, per-object combined packets and bytes counters
 pub struct CombinedCounter {
     counter: UnsafeCell<vlib_combined_counter_main_t>,
+    owned_strs: bool,
 }
 
 impl CombinedCounter {
@@ -204,6 +237,34 @@ impl CombinedCounter {
                 stat_segment_name: stats_segment_name_cstr.into_raw(),
                 stats_entry_index: 0,
             }),
+            owned_strs: true,
+        }
+    }
+
+    /// Create a new `CombinedCounter` with static names
+    ///
+    /// Similar to [`Self::new`], but can be used in const contexts.
+    ///
+    /// The counter must be stored in a `static` or some other long-lived location, never a
+    /// `const`. Each use of a `const` creates a new temporary counter that is dropped at the end
+    /// of the statement, freeing any indices allocated through it.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use vpp_plugin::vlib::counter::CombinedCounter;
+    ///
+    /// static COUNTER: CombinedCounter = CombinedCounter::new_static(c"test", c"/net/test/combined");
+    /// ```
+    pub const fn new_static(name: &'static CStr, stat_segment_name: &'static CStr) -> Self {
+        Self {
+            counter: UnsafeCell::new(vlib_combined_counter_main_t {
+                counters: std::ptr::null_mut(),
+                name: name.as_ptr().cast_mut(),
+                stat_segment_name: stat_segment_name.as_ptr().cast_mut(),
+                stats_entry_index: 0,
+            }),
+            owned_strs: false,
         }
     }
 
@@ -243,11 +304,14 @@ impl CombinedCounter {
 impl Drop for CombinedCounter {
     fn drop(&mut self) {
         // SAFETY: `self.counter` is correctly initialised and both `self.counter.name` and
-        // `self.counter.stat_segment_name` are pointers created from `CString`s
+        // `self.counter.stat_segment_name` are pointers created from `CString`s if
+        // `self.owned_strs` is set
         unsafe {
-            let _name_cstr = CString::from_raw((*self.counter.get()).name);
-            let _stat_segment_name_cstr =
-                CString::from_raw((*self.counter.get()).stat_segment_name);
+            if self.owned_strs {
+                let _name_cstr = CString::from_raw((*self.counter.get()).name);
+                let _stat_segment_name_cstr =
+                    CString::from_raw((*self.counter.get()).stat_segment_name);
+            }
             vlib_free_combined_counter(self.counter.get());
         }
     }
