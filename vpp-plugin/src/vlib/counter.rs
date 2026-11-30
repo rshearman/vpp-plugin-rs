@@ -36,7 +36,8 @@ impl SimpleCounter {
                 counters: std::ptr::null_mut(),
                 name: name_cstr.into_raw(),
                 stat_segment_name: stats_segment_name_cstr.into_raw(),
-                stats_entry_index: 0,
+                // ~0 tells vlib_free_*_counter that there is no stats entry to remove
+                stats_entry_index: u32::MAX,
             }),
             owned_strs: true,
         }
@@ -63,7 +64,8 @@ impl SimpleCounter {
                 counters: std::ptr::null_mut(),
                 name: name.as_ptr().cast_mut(),
                 stat_segment_name: stat_segment_name.as_ptr().cast_mut(),
-                stats_entry_index: 0,
+                // ~0 tells vlib_free_*_counter that there is no stats entry to remove
+                stats_entry_index: u32::MAX,
             }),
             owned_strs: false,
         }
@@ -235,7 +237,8 @@ impl CombinedCounter {
                 counters: std::ptr::null_mut(),
                 name: name_cstr.into_raw(),
                 stat_segment_name: stats_segment_name_cstr.into_raw(),
-                stats_entry_index: 0,
+                // ~0 tells vlib_free_*_counter that there is no stats entry to remove
+                stats_entry_index: u32::MAX,
             }),
             owned_strs: true,
         }
@@ -262,7 +265,8 @@ impl CombinedCounter {
                 counters: std::ptr::null_mut(),
                 name: name.as_ptr().cast_mut(),
                 stat_segment_name: stat_segment_name.as_ptr().cast_mut(),
-                stats_entry_index: 0,
+                // ~0 tells vlib_free_*_counter that there is no stats entry to remove
+                stats_entry_index: u32::MAX,
             }),
             owned_strs: false,
         }
