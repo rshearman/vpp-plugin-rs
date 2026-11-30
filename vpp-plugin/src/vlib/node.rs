@@ -656,6 +656,19 @@ pub trait Node {
     /// This is available when the node is used as a feature node invoked from a feature arc.
     ///
     /// If the node is not used as a feature node, this type is not used and so can be set to `()`.
+    ///
+    /// # Size and alignment
+    ///
+    /// - There is no fixed size limit, but the data is stored in VPP's feature config heap
+    ///   rounded up to a whole number of `u32` words, so it should be kept small.
+    /// - The alignment must be at most
+    ///   [`FEATURE_DATA_ALIGN`](crate::vnet::feature::FEATURE_DATA_ALIGN) (4 bytes), since the
+    ///   config heap is a vector of `u32` and gives no stronger alignment.
+    ///
+    /// The alignment is checked at compile time by
+    /// [`FeatureRegistration::new`](crate::vnet::feature::FeatureRegistration::new) (and so by
+    /// the [`vnet_feature_init!`](crate::vnet_feature_init) macro), and when the feature data is
+    /// read from a buffer.
     // Send due to setting on main thread and retrieval on worker threads
     type FeatureData: Send;
 
