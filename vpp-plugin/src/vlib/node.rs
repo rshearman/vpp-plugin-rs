@@ -38,6 +38,15 @@ pub const FRAME_DATA_ALIGN: usize = crate::bindings::VLIB_FRAME_DATA_ALIGN as us
 // Ref: CLIB_ALIGN_MARK (runtime_data_pad, 8) in vlib_node_runtime_t struct definition
 pub const RUNTIME_DATA_ALIGN: usize = 8;
 
+/// Maximum size of runtime data
+///
+/// Runtime data lives in the tail of `vlib_node_runtime_t`, so this is the space between the
+/// `runtime_data` field and the end of the struct.
+///
+/// Corresponds to `VLIB_NODE_RUNTIME_DATA_SIZE` in VPP.
+pub const RUNTIME_DATA_SIZE: usize = std::mem::size_of::<crate::bindings::vlib_node_runtime_t>()
+    - std::mem::offset_of!(crate::bindings::vlib_node_runtime_t, runtime_data);
+
 /// Trait for defining next nodes of a VPP node
 ///
 /// Typically this trait is implemented automatically using the [`vpp_plugin_macros::NextNodes`]
@@ -583,6 +592,16 @@ pub trait Node {
     /// Type defining the runtime data of this node
     ///
     /// This data is per-node instance and per-thread.
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most [`RUNTIME_DATA_SIZE`] (56 bytes). The runtime data is stored
+    ///   in the tail of VPP's 128-byte `vlib_node_runtime_t`, so larger types would overflow
+    ///   into adjacent memory.
+    /// - The alignment must be at most [`RUNTIME_DATA_ALIGN`].
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_node`] attribute
+    /// macro.
     // Send + Copy due to:
     //     if (vec_len (n->runtime_data) > 0)
     //       clib_memcpy (rt->runtime_data, n->runtime_data,
