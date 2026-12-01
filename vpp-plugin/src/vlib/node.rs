@@ -361,6 +361,7 @@ impl<N: ProcessNode> NodeRuntimeRef<N> {
 /// Reference to a VPP node frame
 ///
 /// A `&mut FrameRef` corresponds to `vlib_frame_t *` in C.
+#[repr(transparent)]
 pub struct FrameRef<N: Node + ?Sized>(Opaque, std::marker::PhantomData<N>);
 
 impl<N: Node + ?Sized> FrameRef<N> {

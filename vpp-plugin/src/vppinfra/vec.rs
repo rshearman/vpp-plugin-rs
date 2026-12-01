@@ -109,6 +109,7 @@ unsafe fn unpoison_elts<T>(p: *const T, n: usize) {
 /// Due to the memory layout of VPP vectors, this type provides methods to access the vector and
 /// modify it as long as it never needs resizing. If resizing is needed, you must use the
 /// [`Vec<T>`] type.
+#[repr(transparent)]
 pub struct VecRef<T>(Opaque, std::marker::PhantomData<T>);
 
 impl<T> VecRef<T> {
