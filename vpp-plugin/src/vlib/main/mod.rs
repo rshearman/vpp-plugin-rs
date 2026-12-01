@@ -5,8 +5,11 @@
 
 use std::{marker::PhantomData, ops::Deref, panic::Location};
 
-use crate::bindings::{
-    vlib_main_t, vlib_worker_thread_barrier_release, vlib_worker_thread_barrier_sync_int,
+use crate::{
+    bindings::{
+        vlib_main_t, vlib_worker_thread_barrier_release, vlib_worker_thread_barrier_sync_int,
+    },
+    opaque::Opaque,
 };
 
 pub mod sync;
@@ -20,15 +23,18 @@ pub mod sync;
 /// See also [`BarrierHeldMainRef`] for a variant that indicates the caller holds the
 /// main thread barrier.
 #[repr(transparent)]
-pub struct MainRef(foreign_types::Opaque);
+pub struct MainRef(Opaque);
 
 impl MainRef {
     /// Creates a `&mut MainRef` directly from a pointer
     ///
     /// # Safety
-    /// - The pointer must be valid and a properly initialised `vlib_main_t` for the thread.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be valid and a properly initialised `vlib_main_t` for the thread, and
+    ///   must stay valid for the lifetime of the returned object.
+    /// - The `vlib_main_t` may be mutated during that lifetime, including by VPP through pointers
+    ///   not derived from the returned object, but such mutations must not race with accesses
+    ///   made through the returned object.
+    /// - The `thread_index` field must not change during that lifetime.
     /// - The `vlib_main_t` must have been created by VPP at startup and not manually by the
     ///   caller, as many datastructures size the memory they allocate by the number of threads
     ///   at startup and are subsequently indexed by thread index.
