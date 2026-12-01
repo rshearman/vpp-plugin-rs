@@ -21,6 +21,7 @@ use crate::{
         vlib_helper_get_global_main, vlib_helper_remove_node_from_registrations,
         vlib_node_fn_registration_t, vlib_node_registration_t, vlib_node_runtime_t, vlib_node_t,
     },
+    opaque::Opaque,
     vlib::{MainRef, buffer::BufferRef},
     vppinfra::VecRef,
 };
@@ -262,15 +263,19 @@ pub struct NodeRegistration<N: Node, const N_NEXT_NODES: usize> {
 ///
 /// A `&mut NodeRuntimeRef` corresponds to `vlib_node_runtime_t *` in C.
 #[repr(transparent)]
-pub struct NodeRuntimeRef<N: ?Sized>(foreign_types::Opaque, std::marker::PhantomData<N>);
+pub struct NodeRuntimeRef<N: ?Sized>(Opaque, std::marker::PhantomData<N>);
 
 impl<N> NodeRuntimeRef<N> {
     /// Creates a `&mut NodeRuntimeRef` directly from a pointer
     ///
     /// # Safety
-    /// - The pointer must be valid and a properly initialised `vlib_node_runtime_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned reference.
+    /// - The pointer must be valid and a properly initialised `vlib_node_runtime_t`, and must stay
+    ///   valid for the lifetime of the returned reference.
+    /// - The `vlib_node_runtime_t` may be mutated during that lifetime, including by VPP through
+    ///   pointers not derived from the returned reference, but such mutations must not race with
+    ///   accesses made through the returned reference. The exception is the node's runtime data,
+    ///   which must not be mutated other than through the returned reference (or references and
+    ///   pointers derived from it).
     /// - The `runtime_data` field must be set correctly to point to a valid `RuntimeData` instance.
     /// - The `node_index` field must be set correctly to point to a valid node in the VPP node main.
     #[inline(always)]
@@ -354,15 +359,17 @@ impl<N: ProcessNode> NodeRuntimeRef<N> {
 /// Reference to a VPP node frame
 ///
 /// A `&mut FrameRef` corresponds to `vlib_frame_t *` in C.
-pub struct FrameRef<N: Node + ?Sized>(foreign_types::Opaque, std::marker::PhantomData<N>);
+pub struct FrameRef<N: Node + ?Sized>(Opaque, std::marker::PhantomData<N>);
 
 impl<N: Node + ?Sized> FrameRef<N> {
     /// Creates a `&mut FrameRef` directly from a pointer
     ///
     /// # Safety
-    /// - The pointer must be valid and a properly initialised `vlib_frame_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be valid and a properly initialised `vlib_frame_t`, and must stay valid
+    ///   for the lifetime of the returned object.
+    /// - During that lifetime, the frame, including its scalar, vector and aux data, must not be
+    ///   mutated other than through the returned object (or references and pointers derived from
+    ///   it).
     /// - `scalar_offset`, `vector_offset`, and `aux_offset` must be set correctly to point to
     ///   the valid, initialised data areas in the frame, and `n_vectors` must be set correctly
     ///   to indicate the number of valid vector and aux elements.
@@ -463,16 +470,18 @@ where
 ///
 /// A `&mut NodeRef` corresponds to `vlib_node_t *` in C.
 #[repr(transparent)]
-pub struct NodeRef<N>(foreign_types::Opaque, std::marker::PhantomData<N>);
+pub struct NodeRef<N>(Opaque, std::marker::PhantomData<N>);
 
 impl<N> NodeRef<N> {
     /// Creates a `&mut NodeRef` directly from a pointer
     ///
     /// # Safety
     ///
-    /// - The pointer must be valid and a properly initialised `vlib_node_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be valid and a properly initialised `vlib_node_t`, and must stay valid
+    ///   for the lifetime of the returned object.
+    /// - The `vlib_node_t` may be mutated during that lifetime, including by VPP through pointers
+    ///   not derived from the returned object, but such mutations must not race with accesses
+    ///   made through the returned object.
     /// - The `error_heap_index` field must be set correctly to point to the base index of the
     ///   node's error counters in the VPP error main counters array.
     pub unsafe fn from_ptr_mut<'a>(ptr: *mut vlib_node_t) -> &'a mut Self {
