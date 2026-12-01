@@ -17,6 +17,7 @@ use crate::{
         VNET_BUFFER_F_SPAN_CLONE, VNET_BUFFER_F_VLAN_1_DEEP, VNET_BUFFER_F_VLAN_2_DEEP,
         feature_main, vlib_rx_or_tx_t_VLIB_RX, vlib_rx_or_tx_t_VLIB_TX, vnet_buffer_opaque_t,
     },
+    opaque::Opaque,
     vnet::types::SwIfIndex,
 };
 
@@ -75,16 +76,18 @@ impl crate::vlib::buffer::BufferFlags {
 /// A `&mut BufferRef` is equivalent to a `vnet_buffer_opaque_t *` in C (a `*vnet_buffer_opaque_t`
 /// in Rust).
 #[repr(transparent)]
-pub struct BufferRef(foreign_types::Opaque);
+pub struct BufferRef(Opaque);
 
 impl BufferRef {
     /// Create a `&BufferRef` from a raw pointer
     ///
     /// # Safety
     ///
-    /// - The pointer must be a valid and properly initialised `vlib_buffer_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be a valid and properly initialised `vnet_buffer_opaque_t` (i.e. the
+    ///   `opaque` field of a `vlib_buffer_t`), and must stay valid for the lifetime of the returned
+    ///   object.
+    /// - During that lifetime, the `vnet_buffer_opaque_t` must not be mutated other than through
+    ///   the returned object (or references and pointers derived from it).
     #[inline(always)]
     pub unsafe fn from_ptr<'a>(ptr: *const vnet_buffer_opaque_t) -> &'a BufferRef {
         // SAFETY: The safety requirements are documented in the function's safety comment.
@@ -95,9 +98,11 @@ impl BufferRef {
     ///
     /// # Safety
     ///
-    /// - The pointer must be a valid and properly initialised `vlib_buffer_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be a valid and properly initialised `vnet_buffer_opaque_t` (i.e. the
+    ///   `opaque` field of a `vlib_buffer_t`), and must stay valid for the lifetime of the returned
+    ///   object.
+    /// - During that lifetime, the `vnet_buffer_opaque_t` must not be mutated other than through
+    ///   the returned object (or references and pointers derived from it).
     #[inline(always)]
     pub unsafe fn from_ptr_mut<'a>(ptr: *mut vnet_buffer_opaque_t) -> &'a mut BufferRef {
         // SAFETY: The safety requirements are documented in the function's safety comment.
