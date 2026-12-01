@@ -28,6 +28,7 @@
 pub mod bindings;
 #[doc(hidden)]
 pub mod macro_support;
+mod opaque;
 pub mod vlib;
 pub mod vlibapi;
 pub mod vnet;
