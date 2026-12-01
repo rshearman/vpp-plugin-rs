@@ -125,7 +125,7 @@ impl BufferRef {
     pub fn set_rx_sw_if_index(&mut self, sw_if_index: SwIfIndex) {
         // SAFETY: since the reference to self is valid, so must be the pointer
         unsafe {
-            (*self.as_ptr()).sw_if_index[vlib_rx_or_tx_t_VLIB_TX as usize] = sw_if_index.into()
+            (*self.as_ptr()).sw_if_index[vlib_rx_or_tx_t_VLIB_RX as usize] = sw_if_index.into()
         };
     }
 
@@ -247,5 +247,28 @@ impl<FeatureData: Copy> crate::vlib::BufferRef<FeatureData> {
         // field of a valid buffer. Writes through the reference are sound because both members
         // are u32 and so no value written to the reference can be invalid for the other member.
         unsafe { &mut self.as_metadata_mut().__bindgen_anon_1.current_config_index }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{bindings::vlib_buffer_t, vlib, vnet::types::SwIfIndex};
+
+    #[test]
+    fn sw_if_index() {
+        let mut buffer = vlib_buffer_t::default();
+        // SAFETY: the buffer is valid and initialised, and is only accessed through the returned
+        // reference for its lifetime
+        let b = unsafe { vlib::BufferRef::<()>::from_ptr_mut(&mut buffer) };
+
+        b.vnet_buffer_mut().set_rx_sw_if_index(SwIfIndex::new(1));
+        b.vnet_buffer_mut()
+            .set_tx_sw_if_index(Some(SwIfIndex::new(2)));
+        assert_eq!(b.vnet_buffer().rx_sw_if_index(), SwIfIndex::new(1));
+        assert_eq!(b.vnet_buffer().tx_sw_if_index(), Some(SwIfIndex::new(2)));
+
+        b.vnet_buffer_mut().set_tx_sw_if_index(None);
+        assert_eq!(b.vnet_buffer().rx_sw_if_index(), SwIfIndex::new(1));
+        assert_eq!(b.vnet_buffer().tx_sw_if_index(), None);
     }
 }
