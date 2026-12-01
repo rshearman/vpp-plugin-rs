@@ -319,14 +319,16 @@ impl<N: Node> NodeRuntimeRef<N> {
     pub fn runtime_data(&self) -> &N::RuntimeData {
         // SAFETY: we have a valid pointer to vlib_node_runtime_t, and the runtime_data field is
         // set correctly
-        unsafe { &*((*self.as_ptr()).runtime_data.as_ptr() as *const N::RuntimeData) }
+        unsafe { &*(&raw const (*self.as_ptr()).runtime_data).cast::<N::RuntimeData>() }
     }
 
     /// Returns the node-defined runtime data of the node as mutable
     pub fn runtime_data_mut(&mut self) -> &mut N::RuntimeData {
         // SAFETY: we have a valid pointer to vlib_node_runtime_t, and the runtime_data field is
-        // set correctly
-        unsafe { &mut *((*self.as_ptr()).runtime_data.as_ptr() as *mut N::RuntimeData) }
+        // set correctly. The pointer is derived using only raw pointer projections, since
+        // deriving it via a shared reference to the runtime_data field would make writing
+        // through it undefined behaviour.
+        unsafe { &mut *(&raw mut (*self.as_ptr()).runtime_data).cast::<N::RuntimeData>() }
     }
 
     /// Increments the given error counter by the specified amount
@@ -616,7 +618,7 @@ pub trait Node {
 #[cfg(test)]
 mod tests {
     use crate::{
-        bindings::{vlib_error_desc_t, vlib_node_registration_t},
+        bindings::{vlib_error_desc_t, vlib_node_registration_t, vlib_node_runtime_t},
         vlib::{self, node::NodeRegistration},
     };
 
@@ -692,5 +694,61 @@ mod tests {
 
             let _ = Box::from_raw(node);
         }
+    }
+
+    struct RuntimeDataNode;
+    impl vlib::node::Node for RuntimeDataNode {
+        type Vector = vlib::BufferIndex;
+        type Scalar = ();
+        type Aux = ();
+
+        type NextNodes = NextNodes;
+        type RuntimeData = u64;
+        type TraceData = ();
+        type Errors = Errors;
+        type FeatureData = ();
+
+        unsafe fn function(
+            &self,
+            _vm: &mut vlib::MainRef,
+            _node: &mut vlib::NodeRuntimeRef<Self>,
+            _frame: &mut vlib::FrameRef<Self>,
+        ) -> u16 {
+            unreachable!()
+        }
+    }
+
+    /// A node runtime with room for its runtime data, wherever it ends up being placed
+    #[repr(C)]
+    struct NodeRuntimeMem {
+        runtime: vlib_node_runtime_t,
+        _room: [u64; 1],
+    }
+
+    /// Writes runtime data, for checking with Miri that writing through the returned reference is
+    /// permitted.
+    #[test]
+    fn runtime_data() {
+        let mut mem = NodeRuntimeMem {
+            runtime: vlib_node_runtime_t::default(),
+            _room: [0; 1],
+        };
+        let runtime = &raw mut mem.runtime;
+        {
+            // SAFETY: the node runtime is valid, initialised and has room for the runtime data, and
+            // the runtime data is only accessed through the returned reference for its lifetime
+            let node = unsafe { vlib::NodeRuntimeRef::<RuntimeDataNode>::from_ptr_mut(runtime) };
+            *node.runtime_data_mut() = 0x1234;
+            assert_eq!(*node.runtime_data(), 0x1234);
+        }
+
+        // SAFETY: the runtime data is within `mem` and was initialised above
+        let runtime_data = unsafe {
+            runtime
+                .byte_add(std::mem::offset_of!(vlib_node_runtime_t, runtime_data))
+                .cast::<u64>()
+                .read()
+        };
+        assert_eq!(runtime_data, 0x1234);
     }
 }
