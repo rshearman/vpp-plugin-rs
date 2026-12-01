@@ -174,8 +174,20 @@ impl<FeatureData> BufferRef<FeatureData> {
         }
     }
 
-    fn data(&self) -> *const u8 {
-        self.as_details().data.as_ptr()
+    /// Returns a pointer to the start of the data area, following the pre-data
+    ///
+    /// The pointer is derived using only raw pointer projections, rather than via a reference to
+    /// the bindgen type, since that reference would be both shared, making writes through the
+    /// pointer undefined behaviour, and wouldn't cover the data area beyond the end of the type.
+    fn data(&self) -> *mut u8 {
+        // SAFETY: the pointer is valid since the reference to self is valid and the projections
+        // stay within the `vlib_buffer_t`. It's safe to use the __bindgen_anon_1 union arm since
+        // the union is just present to force alignment.
+        unsafe {
+            let details =
+                (&raw mut (*self.as_ptr()).__bindgen_anon_1).cast::<vlib_buffer_t__bindgen_ty_1>();
+            (&raw mut (*details).data).cast::<u8>()
+        }
     }
 
     fn current_data_offset(&self) -> i16 {
@@ -228,7 +240,7 @@ impl<FeatureData> BufferRef<FeatureData> {
     /// Finally, if remaining data is sufficient and it's initialised it may not have been validated
     /// so care must be taken in determining whether or not lengths in the headers can be trusted.
     pub fn current_ptr_mut(&mut self) -> *mut u8 {
-        let data = self.data().cast_mut();
+        let data = self.data();
         let current_data = self.current_data_offset();
 
         debug_assert!(current_data >= -(VLIB_BUFFER_PRE_DATA_SIZE as i16));
@@ -297,7 +309,7 @@ impl<FeatureData> BufferRef<FeatureData> {
     ///
     /// This corresponds to the VPP C function `vlib_buffer_get_tail`.
     pub fn tail_mut(&mut self) -> *mut u8 {
-        let data = self.data().cast_mut();
+        let data = self.data();
         let current_data = self.current_data_offset();
 
         debug_assert!(current_data >= -(VLIB_BUFFER_PRE_DATA_SIZE as i16));
@@ -801,7 +813,7 @@ mod tests {
 
     use crate::{
         bindings::{CLIB_LOG2_CACHE_LINE_BYTES, vlib_buffer_main_t, vlib_buffer_t, vlib_main_t},
-        vlib::{MainRef, node::FRAME_SIZE},
+        vlib::{BufferRef, MainRef, node::FRAME_SIZE},
     };
 
     #[test]
@@ -841,5 +853,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A buffer header followed by its data area, as allocated by VPP
+    #[repr(C)]
+    struct BufferMem {
+        header: vlib_buffer_t,
+        data: [u8; 64],
+    }
+
+    /// Writes data both in the data area following the header and in the pre-data in the header,
+    /// for checking with Miri that writing through the returned pointers is permitted.
+    #[test]
+    fn write_data() {
+        let mut mem = BufferMem {
+            header: vlib_buffer_t::default(),
+            data: [0; 64],
+        };
+        let header = &raw mut mem.header;
+        {
+            // SAFETY: the buffer is valid, initialised and followed by its data area, and is only
+            // accessed through the returned reference for its lifetime
+            let b = unsafe { BufferRef::<()>::from_ptr_mut(header) };
+            // SAFETY: the data area has room for the 8 bytes appended, and they're initialised
+            // before being read. The pre-data has room for the 2 bytes prepended.
+            unsafe {
+                b.put_uninit(4)
+                    .copy_from_nonoverlapping([1, 2, 3, 4].as_ptr(), 4);
+                b.put_uninit(4)
+                    .copy_from_nonoverlapping([5, 6, 7, 8].as_ptr(), 4);
+                b.advance(-2);
+                b.current_ptr_mut()
+                    .copy_from_nonoverlapping([0xa, 0xb].as_ptr(), 2);
+            }
+            assert_eq!(b.current_length(), 10);
+        }
+
+        assert_eq!(mem.data[..8], [1, 2, 3, 4, 5, 6, 7, 8]);
+        // SAFETY: vlib_buffer_t is plain old data with no padding, and the pre-data is at its end
+        let header_bytes: &[u8; size_of::<vlib_buffer_t>()] = unsafe { &*header.cast() };
+        assert_eq!(header_bytes[size_of::<vlib_buffer_t>() - 2..], [0xa, 0xb]);
     }
 }
