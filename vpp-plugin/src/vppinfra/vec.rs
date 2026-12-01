@@ -49,9 +49,12 @@ use std::{
     ptr, slice,
 };
 
-use crate::bindings::{
-    _vec_alloc_internal, _vec_resize_internal, VEC_MIN_ALIGN, vec_attr_t, vec_free_not_inline,
-    vec_header_t, vec_mem_size,
+use crate::{
+    bindings::{
+        _vec_alloc_internal, _vec_resize_internal, VEC_MIN_ALIGN, vec_attr_t, vec_free_not_inline,
+        vec_header_t, vec_mem_size,
+    },
+    opaque::Opaque,
 };
 
 #[cfg(vpp_asan)]
@@ -106,7 +109,7 @@ unsafe fn unpoison_elts<T>(p: *const T, n: usize) {
 /// Due to the memory layout of VPP vectors, this type provides methods to access the vector and
 /// modify it as long as it never needs resizing. If resizing is needed, you must use the
 /// [`Vec<T>`] type.
-pub struct VecRef<T>(foreign_types::Opaque, std::marker::PhantomData<T>);
+pub struct VecRef<T>(Opaque, std::marker::PhantomData<T>);
 
 impl<T> VecRef<T> {
     /// Creates a `&VecRef<T>` directly from a pointer
@@ -115,8 +118,9 @@ impl<T> VecRef<T> {
     /// - The pointer must be valid and point to a VPP vector of type `T`.
     /// - `T` needs to have the alignment that is less than or equal to the alignment of elements
     ///   used when allocating the vector.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned reference.
+    /// - The pointer must stay valid for the lifetime of the returned reference, and during that
+    ///   lifetime the vector, including its header, must not be mutated other than through the
+    ///   returned reference (or references and pointers derived from it).
     ///
     /// See also [`Self::from_raw_mut`].
     #[inline(always)]
@@ -131,8 +135,9 @@ impl<T> VecRef<T> {
     /// - The pointer must be valid and point to a VPP vector of type `T`.
     /// - `T` needs to have the alignment that is less than or equal to the alignment of elements
     ///   used when allocating the vector.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned reference.
+    /// - The pointer must stay valid for the lifetime of the returned reference, and during that
+    ///   lifetime the vector, including its header, must not be mutated other than through the
+    ///   returned reference (or references and pointers derived from it).
     ///
     /// See also [`Self::from_raw`].
     #[inline(always)]
@@ -149,8 +154,9 @@ impl<T> VecRef<T> {
     /// - The pointer must be valid and point to a VPP vector of type `T`.
     /// - `T` needs to have the alignment that is less than or equal to the alignment of elements
     ///   used when allocating the vector.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned reference.
+    /// - The pointer must stay valid for the lifetime of the returned reference, and during that
+    ///   lifetime the vector, including its header, must not be mutated other than through the
+    ///   returned reference (or references and pointers derived from it).
     ///
     /// See also [`Self::from_raw_mut`].
     #[inline(always)]
@@ -173,8 +179,9 @@ impl<T> VecRef<T> {
     /// - The pointer must be valid and point to a VPP vector of type `T`.
     /// - `T` needs to have the alignment that is less than or equal to the alignment of elements
     ///   used when allocating the vector.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned reference.
+    /// - The pointer must stay valid for the lifetime of the returned reference, and during that
+    ///   lifetime the vector, including its header, must not be mutated other than through the
+    ///   returned reference (or references and pointers derived from it).
     ///
     /// See also [`Self::from_raw_mut`].
     #[inline(always)]
