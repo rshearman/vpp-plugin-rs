@@ -19,6 +19,7 @@ use crate::{
         vlib_helper_buffer_alloc, vlib_helper_buffer_free,
     },
     const_assert,
+    opaque::Opaque,
     vlib::{
         self, MainRef,
         node::{ErrorCounters, Node, NodeRuntimeRef, VectorBufferIndex},
@@ -93,16 +94,17 @@ pub const fn vlib_buffer_flag_user(n: u32) -> u32 {
 /// A `&mut BufferRef<FeatureData>` is equivalent to a `vlib_buffer_t *` in C (a `*mut
 /// vlib_buffer_t` in Rust).
 #[repr(transparent)]
-pub struct BufferRef<FeatureData>(foreign_types::Opaque, std::marker::PhantomData<FeatureData>);
+pub struct BufferRef<FeatureData>(Opaque, std::marker::PhantomData<FeatureData>);
 
 impl<FeatureData> BufferRef<FeatureData> {
     /// Create a `&BufferRef` from a raw pointer
     ///
     /// # Safety
     ///
-    /// - The pointer must be a valid and properly initialised `vlib_buffer_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be a valid and properly initialised `vlib_buffer_t`, and must stay valid
+    ///   for the lifetime of the returned object.
+    /// - During that lifetime, the buffer, including its data, must not be mutated other than
+    ///   through the returned object (or references and pointers derived from it).
     #[inline(always)]
     pub unsafe fn from_ptr<'a>(ptr: *mut vlib_buffer_t) -> &'a Self {
         // SAFETY: The safety requirements are documented in the function's safety comment.
@@ -113,9 +115,10 @@ impl<FeatureData> BufferRef<FeatureData> {
     ///
     /// # Safety
     ///
-    /// - The pointer must be a valid and properly initialised `vlib_buffer_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be a valid and properly initialised `vlib_buffer_t`, and must stay valid
+    ///   for the lifetime of the returned object.
+    /// - During that lifetime, the buffer, including its data, must not be mutated other than
+    ///   through the returned object (or references and pointers derived from it).
     #[inline(always)]
     pub unsafe fn from_ptr_mut<'a>(ptr: *mut vlib_buffer_t) -> &'a mut Self {
         // SAFETY: The safety requirements are documented in the function's safety comment.
