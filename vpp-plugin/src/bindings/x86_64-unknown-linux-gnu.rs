@@ -222,6 +222,7 @@ pub const VEC_NUMA_UNSPECIFIED: u32 = 255;
 pub const VEC_MIN_ALIGN: u32 = 8;
 pub const VLIB_BUFFER_PRE_DATA_SIZE: u32 = 128;
 pub const VLIB_BUFFER_ALIGN: u32 = 64;
+pub const VLIB_BUFFER_NATURAL_ALIGN_DEFAULT: u32 = 0;
 pub const VLIB_BUFFER_ALLOC_FAULT_INJECTOR: u32 = 0;
 pub const VLIB_PROCESS_LOG2_STACK_SIZE: u32 = 15;
 pub const VLIB_BUFFER_DEFAULT_DATA_SIZE: u32 = 2048;
@@ -259,7 +260,6 @@ pub const VLIB_PROCESS_RESUME_LONGJMP_SUSPEND: u32 = 0;
 pub const VLIB_PROCESS_RESUME_LONGJMP_RESUME: u32 = 1;
 pub const VLIB_PROCESS_STACK_MAGIC: u32 = 3735912109;
 pub const VLIB_NODE_MAIN_RUNTIME_STARTED: u32 = 1;
-pub const FRAME_QUEUE_MAX_NELTS: u32 = 64;
 pub const VLIB_ELOG_MAIN_LOOP: u32 = 0;
 pub const VLIB_LOG2_MAIN_LOOPS_PER_STATS_UPDATE: u32 = 7;
 pub const VLIB_MAIN_LOOP_EXIT_NONE: u32 = 0;
@@ -455,7 +455,10 @@ impl Default for clib_error_t {
 }
 pub type u8x16 = [u8_; 16usize];
 pub type u16x8 = [u16_; 8usize];
+pub type u32x4 = [u32_; 4usize];
 pub type u64x2 = [u64_; 2usize];
+pub type u32x8 = [u32_; 8usize];
+pub type u32x16 = [u32_; 16usize];
 pub const clib_mem_page_sz_t_CLIB_MEM_PAGE_SZ_UNKNOWN: clib_mem_page_sz_t = 0;
 pub const clib_mem_page_sz_t_CLIB_MEM_PAGE_SZ_DEFAULT: clib_mem_page_sz_t = 1;
 pub const clib_mem_page_sz_t_CLIB_MEM_PAGE_SZ_DEFAULT_HUGE: clib_mem_page_sz_t = 2;
@@ -774,8 +777,8 @@ unsafe extern "C" {
 #[derive(Debug, Copy, Clone)]
 pub struct clib_mem_trace_t {
     pub callers: [*mut ::std::os::raw::c_void; 12usize],
-    pub n_allocations: u32_,
-    pub n_bytes: u32_,
+    pub n_allocations: u64_,
+    pub n_bytes: u64_,
     pub offset: uword,
 }
 impl Default for clib_mem_trace_t {
@@ -1866,6 +1869,8 @@ pub struct clib_pmalloc_main_t {
     pub arenas: *mut clib_pmalloc_arena_t,
     pub default_arena_for_numa_node: *mut u32_,
     pub lookup_table: *mut uword,
+    pub linear_pa_offset: uword,
+    pub linear_pa: u8_,
     pub lookup_log2_page_sz: u32_,
     pub error: *mut clib_error_t,
 }
@@ -1973,6 +1978,12 @@ pub type _bindgen_ty_31 = ::std::os::raw::c_uint;
 #[repr(C)]
 #[repr(align(64))]
 pub struct vlib_buffer_template_t {
+    pub __bindgen_anon_1: __BindgenUnionField<vlib_buffer_template_t__bindgen_ty_1>,
+    pub bindgen_union_field: [u8; 64usize],
+}
+#[repr(C)]
+#[repr(align(64))]
+pub struct vlib_buffer_template_t__bindgen_ty_1 {
     pub align_mark: __IncompleteArrayField<u8_>,
     pub current_data: i16_,
     pub current_length: u16_,
@@ -1982,14 +1993,23 @@ pub struct vlib_buffer_template_t {
     pub buffer_pool_index: u8_,
     pub error: vlib_error_t,
     pub next_buffer: u32_,
-    pub __bindgen_anon_1: vlib_buffer_template_t__bindgen_ty_1,
+    pub __bindgen_anon_1: vlib_buffer_template_t__bindgen_ty_1__bindgen_ty_1,
     pub opaque: [u32_; 10usize],
 }
 #[repr(C)]
 #[derive(Copy, Clone)]
-pub union vlib_buffer_template_t__bindgen_ty_1 {
+pub union vlib_buffer_template_t__bindgen_ty_1__bindgen_ty_1 {
     pub current_config_index: u32_,
     pub punt_reason: u32_,
+}
+impl Default for vlib_buffer_template_t__bindgen_ty_1__bindgen_ty_1 {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
 }
 impl Default for vlib_buffer_template_t__bindgen_ty_1 {
     fn default() -> Self {
@@ -2134,6 +2154,9 @@ impl Default for vlib_buffer_pool_t {
         }
     }
 }
+pub const vlib_buffer_layout_t_VLIB_BUFFER_LAYOUT_PACKED: vlib_buffer_layout_t = 0;
+pub const vlib_buffer_layout_t_VLIB_BUFFER_LAYOUT_NATURAL: vlib_buffer_layout_t = 1;
+pub type vlib_buffer_layout_t = ::std::os::raw::c_uint;
 pub type vlib_buffer_alloc_free_callback_t = ::std::option::Option<
     unsafe extern "C" fn(
         vm: *mut vlib_main_t,
@@ -2158,6 +2181,7 @@ pub struct vlib_buffer_main_t {
     pub ext_hdr_size: u16_,
     pub default_data_size: u32_,
     pub log2_page_size: clib_mem_page_sz_t,
+    pub layout: vlib_buffer_layout_t,
     pub buffer_known_hash: *mut uword,
     pub buffer_known_hash_lockp: clib_spinlock_t,
     pub log_default: vlib_log_class_t,
@@ -2538,6 +2562,24 @@ pub const clib_march_variant_type_t_CLIB_MARCH_VARIANT_TYPE_x86_64_v4: clib_marc
     3;
 pub const clib_march_variant_type_t_CLIB_MARCH_TYPE_N_VARIANTS: clib_march_variant_type_t = 4;
 pub type clib_march_variant_type_t = ::std::os::raw::c_uint;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct _clib_march_fn_registration {
+    pub function: *mut ::std::os::raw::c_void,
+    pub priority: ::std::os::raw::c_int,
+    pub next: *mut _clib_march_fn_registration,
+    pub name: *mut ::std::os::raw::c_char,
+}
+impl Default for _clib_march_fn_registration {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+pub type clib_march_fn_registration = _clib_march_fn_registration;
 #[repr(C)]
 #[derive(Debug, Default)]
 pub struct vlib_trace_header_t<FAM: ?Sized = [u8_; 0]> {
@@ -3326,42 +3368,6 @@ impl Default for vlib_node_main_t {
     }
 }
 #[repr(C)]
-#[repr(align(64))]
-#[derive(Debug)]
-pub struct frame_queue_trace_t {
-    pub cacheline0: __IncompleteArrayField<u8_>,
-    pub head: u64_,
-    pub tail: u64_,
-    pub n_in_use: u32_,
-    pub nelts: u32_,
-    pub written: u32_,
-    pub threshold: u32_,
-    pub n_vectors: [i32_; 64usize],
-}
-impl Default for frame_queue_trace_t {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct frame_queue_nelt_counter_t {
-    pub count: [u64_; 64usize],
-}
-impl Default for frame_queue_nelt_counter_t {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
-#[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct clib_time_t {
     pub total_cpu_time: u64_,
@@ -3665,8 +3671,13 @@ pub struct vlib_main_t {
     pub wakeup_fd: ::std::os::raw::c_int,
     pub n_epoll_fds: ::std::os::raw::c_int,
     pub file_poll_skip_loops: u32_,
+    pub file_poll_no_sleep_epolls: u32_,
     pub epoll_files_ready: u64_,
     pub epoll_waits: u64_,
+    pub sleep_count: u64_,
+    pub sleep_fd_event_count: u64_,
+    pub wakeup_request_count: u64_,
+    pub wakeup_count: u64_,
     pub wakeup_pending: u8_,
     pub thread_sleeps: u8_,
     pub queue_signal_pending: u32_,
@@ -3692,7 +3703,8 @@ pub struct vlib_main_t {
     pub barrier_perf_callbacks_tmp: *mut ::std::option::Option<
         unsafe extern "C" fn(arg1: *mut vlib_main_t, t: u64_, leave: ::std::os::raw::c_int),
     >,
-    pub check_frame_queues: u8_,
+    pub handoff_queue_pending_bmp: u64_,
+    pub handoff_queue_mains: *mut vlib_handoff_queue_main_t_,
     pub pending_rpc_requests: *mut uword,
     pub processing_rpc_requests: *mut uword,
     pub pending_rpc_lock: clib_spinlock_t,
@@ -3794,6 +3806,86 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn vlib_update_elog_main(elog_main: *mut elog_main_t);
 }
+#[repr(C)]
+#[repr(align(128))]
+#[derive(Copy, Clone)]
+pub struct vlib_handoff_queue_slot_t {
+    pub __bindgen_anon_1: vlib_handoff_queue_slot_t__bindgen_ty_1,
+}
+#[repr(C)]
+#[repr(align(64))]
+#[derive(Copy, Clone)]
+pub union vlib_handoff_queue_slot_t__bindgen_ty_1 {
+    pub buffer_indices: [u32_; 32usize],
+    pub as_u32x4: [u32x4; 8usize],
+    pub as_u32x8: [u32x8; 4usize],
+    pub as_u32x16: [u32x16; 2usize],
+}
+impl Default for vlib_handoff_queue_slot_t__bindgen_ty_1 {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+impl Default for vlib_handoff_queue_slot_t {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+#[repr(C)]
+#[repr(align(128))]
+pub struct vlib_handoff_queue_t<FAM: ?Sized = [vlib_handoff_queue_slot_t; 0]> {
+    pub dequeue_vector_limit: u32_,
+    pub size: u32_,
+    pub __bindgen_padding_0: [u8; 56usize],
+    pub cacheline1: __IncompleteArrayField<u8_>,
+    pub tail: u64_,
+    pub trace_stop: u64_,
+    pub n_dropped: u64_,
+    pub __bindgen_padding_1: [u8; 40usize],
+    pub cacheline2: __IncompleteArrayField<u8_>,
+    pub head: u64_,
+    pub n_vectors: u64_,
+    pub __bindgen_padding_2: [u64; 14usize],
+    pub data: FAM,
+}
+impl vlib_handoff_queue_t<[vlib_handoff_queue_slot_t]> {}
+impl vlib_handoff_queue_t<[vlib_handoff_queue_slot_t; 0]> {}
+impl Default for vlib_handoff_queue_t<[vlib_handoff_queue_slot_t; 0]> {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct vlib_handoff_queue_main_t_ {
+    pub index: u32_,
+    pub node_index: u32_,
+    pub size: u32_,
+    pub queue_bit: u64_,
+    pub with_aux: u8_,
+    pub vlib_handoff_queues: *mut *mut vlib_handoff_queue_t,
+}
+impl Default for vlib_handoff_queue_main_t_ {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
 unsafe extern "C" {
     pub fn vlib_set_thread_name(name: *mut ::std::os::raw::c_char);
 }
@@ -3810,7 +3902,6 @@ pub struct vlib_thread_registration_ {
     pub fixed_count: ::std::os::raw::c_int,
     pub count: u32_,
     pub no_data_structure_clone: ::std::os::raw::c_int,
-    pub frame_queue_nelts: u32_,
     pub use_pthreads: ::std::os::raw::c_int,
     pub first_index: u32_,
     pub coremask: *mut uword,
@@ -3825,75 +3916,6 @@ impl Default for vlib_thread_registration_ {
     }
 }
 pub type vlib_thread_registration_t = vlib_thread_registration_;
-#[repr(C)]
-#[repr(align(64))]
-#[derive(Debug)]
-pub struct vlib_frame_queue_elt_t {
-    pub cacheline0: __IncompleteArrayField<u8_>,
-    pub valid: u32_,
-    pub _bitfield_align_1: [u8; 0],
-    pub _bitfield_1: __BindgenBitfieldUnit<[u8; 1usize]>,
-    pub n_vectors: u32_,
-    pub offset: u32_,
-    pub end_of_reset: __IncompleteArrayField<u8_>,
-    pub __bindgen_padding_0: [u8; 48usize],
-    pub cacheline1: __IncompleteArrayField<u8_>,
-    pub buffer_index: [u32_; 256usize],
-    pub aux_data: [u32_; 256usize],
-}
-impl Default for vlib_frame_queue_elt_t {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
-impl vlib_frame_queue_elt_t {
-    #[inline]
-    pub fn maybe_trace(&self) -> u32_ {
-        unsafe { ::std::mem::transmute(self._bitfield_1.get(0usize, 1u8) as u32) }
-    }
-    #[inline]
-    pub fn set_maybe_trace(&mut self, val: u32_) {
-        unsafe {
-            let val: u32 = ::std::mem::transmute(val);
-            self._bitfield_1.set(0usize, 1u8, val as u64)
-        }
-    }
-    #[inline]
-    pub unsafe fn maybe_trace_raw(this: *const Self) -> u32_ {
-        unsafe {
-            ::std::mem::transmute(<__BindgenBitfieldUnit<[u8; 1usize]>>::raw_get(
-                ::std::ptr::addr_of!((*this)._bitfield_1),
-                0usize,
-                1u8,
-            ) as u32)
-        }
-    }
-    #[inline]
-    pub unsafe fn set_maybe_trace_raw(this: *mut Self, val: u32_) {
-        unsafe {
-            let val: u32 = ::std::mem::transmute(val);
-            <__BindgenBitfieldUnit<[u8; 1usize]>>::raw_set(
-                ::std::ptr::addr_of_mut!((*this)._bitfield_1),
-                0usize,
-                1u8,
-                val as u64,
-            )
-        }
-    }
-    #[inline]
-    pub fn new_bitfield_1(maybe_trace: u32_) -> __BindgenBitfieldUnit<[u8; 1usize]> {
-        let mut __bindgen_bitfield_unit: __BindgenBitfieldUnit<[u8; 1usize]> = Default::default();
-        __bindgen_bitfield_unit.set(0usize, 1u8, {
-            let maybe_trace: u32 = unsafe { ::std::mem::transmute(maybe_trace) };
-            maybe_trace as u64
-        });
-        __bindgen_bitfield_unit
-    }
-}
 #[repr(C)]
 #[repr(align(64))]
 #[derive(Debug)]
@@ -3940,54 +3962,6 @@ unsafe extern "C" {
     pub static mut vlib_worker_threads: *mut vlib_worker_thread_t;
 }
 #[repr(C)]
-#[repr(align(64))]
-#[derive(Debug)]
-pub struct vlib_frame_queue_t {
-    pub cacheline0: __IncompleteArrayField<u8_>,
-    pub elts: *mut vlib_frame_queue_elt_t,
-    pub vector_threshold: u64_,
-    pub trace: u64_,
-    pub nelts: u32_,
-    pub __bindgen_padding_0: [u8; 36usize],
-    pub cacheline1: __IncompleteArrayField<u8_>,
-    pub tail: u64_,
-    pub __bindgen_padding_1: [u8; 56usize],
-    pub cacheline2: __IncompleteArrayField<u8_>,
-    pub head: u64_,
-}
-impl Default for vlib_frame_queue_t {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
-pub type vlib_frame_queue_dequeue_fn_t = ::std::option::Option<
-    unsafe extern "C" fn(vm: *mut vlib_main_t, fqm: *mut vlib_frame_queue_main_t_) -> u32_,
->;
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct vlib_frame_queue_main_t_ {
-    pub node_index: u32_,
-    pub frame_queue_nelts: u32_,
-    pub vlib_frame_queues: *mut *mut vlib_frame_queue_t,
-    pub frame_queue_traces: *mut frame_queue_trace_t,
-    pub frame_queue_histogram: *mut frame_queue_nelt_counter_t,
-    pub frame_queue_dequeue_fn: vlib_frame_queue_dequeue_fn_t,
-}
-impl Default for vlib_frame_queue_main_t_ {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
-pub type vlib_frame_queue_main_t = vlib_frame_queue_main_t_;
-#[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct vlib_process_signal_event_mt_args_t {
     pub node_index: uword,
@@ -4011,9 +3985,6 @@ unsafe extern "C" {
 }
 unsafe extern "C" {
     pub fn vlib_worker_thread_init(w: *mut vlib_worker_thread_t);
-}
-unsafe extern "C" {
-    pub fn vlib_frame_queue_main_init(node_index: u32_, frame_queue_nelts: u32_) -> u32_;
 }
 unsafe extern "C" {
     pub fn vlib_worker_thread_barrier_sync_int(
@@ -4070,7 +4041,6 @@ pub struct vlib_thread_main_t {
     pub main_lcore: u32_,
     pub cpu_core_bitmap: *mut uword,
     pub cpu_socket_bitmap: *mut uword,
-    pub frame_queue_mains: *mut vlib_frame_queue_main_t,
     pub worker_thread_release: u32_,
     pub sched_policy: u32_,
     pub sched_priority: u32_,
@@ -4187,18 +4157,17 @@ pub type vlib_buffer_enqueue_to_thread_fn_t = ::std::option::Option<
     unsafe extern "C" fn(
         vm: *mut vlib_main_t,
         node: *mut vlib_node_runtime_t,
-        frame_queue_index: u32_,
+        handoff_queue_index: u32_,
         buffer_indices: *mut u32_,
         thread_indices: *mut u16_,
         n_packets: u32_,
-        drop_on_congestion: ::std::os::raw::c_int,
     ) -> u32_,
 >;
 pub type vlib_buffer_enqueue_to_single_thread_fn_t = ::std::option::Option<
     unsafe extern "C" fn(
         vm: *mut vlib_main_t,
         node: *mut vlib_node_runtime_t,
-        frame_queue_index: u32_,
+        handoff_queue_index: u32_,
         buffer_indices: *mut u32_,
         thread_index: clib_thread_index_t,
         n_packets: u32_,
@@ -4208,14 +4177,56 @@ pub type vlib_buffer_enqueue_to_thread_with_aux_fn_t = ::std::option::Option<
     unsafe extern "C" fn(
         vm: *mut vlib_main_t,
         node: *mut vlib_node_runtime_t,
-        frame_queue_index: u32_,
+        handoff_queue_index: u32_,
         buffer_indices: *mut u32_,
         aux: *mut u32_,
         thread_indices: *mut u16_,
         n_packets: u32_,
-        drop_on_congestion: ::std::os::raw::c_int,
     ) -> u32_,
 >;
+unsafe extern "C" {
+    pub fn vlib_buffer_enqueue_to_thread_fn(
+        vm: *mut vlib_main_t,
+        node: *mut vlib_node_runtime_t,
+        handoff_queue_index: u32_,
+        buffer_indices: *mut u32_,
+        thread_indices: *mut u16_,
+        n_packets: u32_,
+    ) -> u32_;
+}
+unsafe extern "C" {
+    pub fn vlib_buffer_enqueue_to_single_thread_fn(
+        vm: *mut vlib_main_t,
+        node: *mut vlib_node_runtime_t,
+        handoff_queue_index: u32_,
+        buffer_indices: *mut u32_,
+        thread_index: clib_thread_index_t,
+        n_packets: u32_,
+    ) -> u32_;
+}
+unsafe extern "C" {
+    pub fn vlib_buffer_enqueue_to_thread_with_aux_fn(
+        vm: *mut vlib_main_t,
+        node: *mut vlib_node_runtime_t,
+        handoff_queue_index: u32_,
+        buffer_indices: *mut u32_,
+        aux: *mut u32_,
+        thread_indices: *mut u16_,
+        n_packets: u32_,
+    ) -> u32_;
+}
+unsafe extern "C" {
+    pub static mut vlib_buffer_enqueue_to_thread_fn_march_fn_registrations:
+        *mut clib_march_fn_registration;
+}
+unsafe extern "C" {
+    pub static mut vlib_buffer_enqueue_to_single_thread_fn_march_fn_registrations:
+        *mut clib_march_fn_registration;
+}
+unsafe extern "C" {
+    pub static mut vlib_buffer_enqueue_to_thread_with_aux_fn_march_fn_registrations:
+        *mut clib_march_fn_registration;
+}
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct vlib_buffer_func_main_t {
@@ -4238,6 +4249,8 @@ unsafe extern "C" {
     pub fn vlib_buffer_length_in_chain_slow_path(
         vm: *mut vlib_main_t,
         b_first: *mut vlib_buffer_t,
+        b_last: *mut *mut vlib_buffer_t,
+        count: *mut u16_,
     ) -> uword;
 }
 pub const vlib_buffer_known_state_t_VLIB_BUFFER_UNKNOWN: vlib_buffer_known_state_t = 0;
@@ -4576,7 +4589,7 @@ pub struct vnet_buffer_opaque_t__bindgen_ty_1__bindgen_ty_1__bindgen_ty_1__bindg
     pub _bitfield_1: __BindgenBitfieldUnit<[u8; 1usize]>,
     pub tcp_seq_number: u32_,
 }
-impl vnet_buffer_opaque_t__bindgen_ty_1__bindgen_ty_1__bindgen_ty_1__bindgen_ty_3__bindgen_ty_2__bindgen_ty_1__bindgen_ty_1 { # [inline] pub fn is_non_first_fragment (& self) -> u8_ { unsafe { :: std :: mem :: transmute (self . _bitfield_1 . get (0usize , 1u8) as u8) } } # [inline] pub fn set_is_non_first_fragment (& mut self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; self . _bitfield_1 . set (0usize , 1u8 , val as u64) } } # [inline] pub unsafe fn is_non_first_fragment_raw (this : * const Self) -> u8_ { unsafe { :: std :: mem :: transmute (< __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_get (:: std :: ptr :: addr_of ! ((* this) . _bitfield_1) , 0usize , 1u8 ,) as u8) } } # [inline] pub unsafe fn set_is_non_first_fragment_raw (this : * mut Self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; < __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_set (:: std :: ptr :: addr_of_mut ! ((* this) . _bitfield_1) , 0usize , 1u8 , val as u64 ,) } } # [inline] pub fn l4_hdr_truncated (& self) -> u8_ { unsafe { :: std :: mem :: transmute (self . _bitfield_1 . get (1usize , 1u8) as u8) } } # [inline] pub fn set_l4_hdr_truncated (& mut self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; self . _bitfield_1 . set (1usize , 1u8 , val as u64) } } # [inline] pub unsafe fn l4_hdr_truncated_raw (this : * const Self) -> u8_ { unsafe { :: std :: mem :: transmute (< __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_get (:: std :: ptr :: addr_of ! ((* this) . _bitfield_1) , 1usize , 1u8 ,) as u8) } } # [inline] pub unsafe fn set_l4_hdr_truncated_raw (this : * mut Self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; < __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_set (:: std :: ptr :: addr_of_mut ! ((* this) . _bitfield_1) , 1usize , 1u8 , val as u64 ,) } } # [inline] pub fn unused (& self) -> u8_ { unsafe { :: std :: mem :: transmute (self . _bitfield_1 . get (2usize , 6u8) as u8) } } # [inline] pub fn set_unused (& mut self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; self . _bitfield_1 . set (2usize , 6u8 , val as u64) } } # [inline] pub unsafe fn unused_raw (this : * const Self) -> u8_ { unsafe { :: std :: mem :: transmute (< __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_get (:: std :: ptr :: addr_of ! ((* this) . _bitfield_1) , 2usize , 6u8 ,) as u8) } } # [inline] pub unsafe fn set_unused_raw (this : * mut Self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; < __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_set (:: std :: ptr :: addr_of_mut ! ((* this) . _bitfield_1) , 2usize , 6u8 , val as u64 ,) } } # [inline] pub fn new_bitfield_1 (is_non_first_fragment : u8_ , l4_hdr_truncated : u8_ , unused : u8_) -> __BindgenBitfieldUnit < [u8 ; 1usize] > { let mut __bindgen_bitfield_unit : __BindgenBitfieldUnit < [u8 ; 1usize] > = Default :: default () ; __bindgen_bitfield_unit . set (0usize , 1u8 , { let is_non_first_fragment : u8 = unsafe { :: std :: mem :: transmute (is_non_first_fragment) } ; is_non_first_fragment as u64 }) ; __bindgen_bitfield_unit . set (1usize , 1u8 , { let l4_hdr_truncated : u8 = unsafe { :: std :: mem :: transmute (l4_hdr_truncated) } ; l4_hdr_truncated as u64 }) ; __bindgen_bitfield_unit . set (2usize , 6u8 , { let unused : u8 = unsafe { :: std :: mem :: transmute (unused) } ; unused as u64 }) ; __bindgen_bitfield_unit } }
+impl vnet_buffer_opaque_t__bindgen_ty_1__bindgen_ty_1__bindgen_ty_1__bindgen_ty_3__bindgen_ty_2__bindgen_ty_1__bindgen_ty_1 { # [inline] pub fn is_fragment (& self) -> u8_ { unsafe { :: std :: mem :: transmute (self . _bitfield_1 . get (0usize , 1u8) as u8) } } # [inline] pub fn set_is_fragment (& mut self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; self . _bitfield_1 . set (0usize , 1u8 , val as u64) } } # [inline] pub unsafe fn is_fragment_raw (this : * const Self) -> u8_ { unsafe { :: std :: mem :: transmute (< __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_get (:: std :: ptr :: addr_of ! ((* this) . _bitfield_1) , 0usize , 1u8 ,) as u8) } } # [inline] pub unsafe fn set_is_fragment_raw (this : * mut Self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; < __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_set (:: std :: ptr :: addr_of_mut ! ((* this) . _bitfield_1) , 0usize , 1u8 , val as u64 ,) } } # [inline] pub fn is_non_first_fragment (& self) -> u8_ { unsafe { :: std :: mem :: transmute (self . _bitfield_1 . get (1usize , 1u8) as u8) } } # [inline] pub fn set_is_non_first_fragment (& mut self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; self . _bitfield_1 . set (1usize , 1u8 , val as u64) } } # [inline] pub unsafe fn is_non_first_fragment_raw (this : * const Self) -> u8_ { unsafe { :: std :: mem :: transmute (< __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_get (:: std :: ptr :: addr_of ! ((* this) . _bitfield_1) , 1usize , 1u8 ,) as u8) } } # [inline] pub unsafe fn set_is_non_first_fragment_raw (this : * mut Self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; < __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_set (:: std :: ptr :: addr_of_mut ! ((* this) . _bitfield_1) , 1usize , 1u8 , val as u64 ,) } } # [inline] pub fn l4_hdr_truncated (& self) -> u8_ { unsafe { :: std :: mem :: transmute (self . _bitfield_1 . get (2usize , 1u8) as u8) } } # [inline] pub fn set_l4_hdr_truncated (& mut self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; self . _bitfield_1 . set (2usize , 1u8 , val as u64) } } # [inline] pub unsafe fn l4_hdr_truncated_raw (this : * const Self) -> u8_ { unsafe { :: std :: mem :: transmute (< __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_get (:: std :: ptr :: addr_of ! ((* this) . _bitfield_1) , 2usize , 1u8 ,) as u8) } } # [inline] pub unsafe fn set_l4_hdr_truncated_raw (this : * mut Self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; < __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_set (:: std :: ptr :: addr_of_mut ! ((* this) . _bitfield_1) , 2usize , 1u8 , val as u64 ,) } } # [inline] pub fn unused (& self) -> u8_ { unsafe { :: std :: mem :: transmute (self . _bitfield_1 . get (3usize , 5u8) as u8) } } # [inline] pub fn set_unused (& mut self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; self . _bitfield_1 . set (3usize , 5u8 , val as u64) } } # [inline] pub unsafe fn unused_raw (this : * const Self) -> u8_ { unsafe { :: std :: mem :: transmute (< __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_get (:: std :: ptr :: addr_of ! ((* this) . _bitfield_1) , 3usize , 5u8 ,) as u8) } } # [inline] pub unsafe fn set_unused_raw (this : * mut Self , val : u8_) { unsafe { let val : u8 = :: std :: mem :: transmute (val) ; < __BindgenBitfieldUnit < [u8 ; 1usize] > > :: raw_set (:: std :: ptr :: addr_of_mut ! ((* this) . _bitfield_1) , 3usize , 5u8 , val as u64 ,) } } # [inline] pub fn new_bitfield_1 (is_fragment : u8_ , is_non_first_fragment : u8_ , l4_hdr_truncated : u8_ , unused : u8_) -> __BindgenBitfieldUnit < [u8 ; 1usize] > { let mut __bindgen_bitfield_unit : __BindgenBitfieldUnit < [u8 ; 1usize] > = Default :: default () ; __bindgen_bitfield_unit . set (0usize , 1u8 , { let is_fragment : u8 = unsafe { :: std :: mem :: transmute (is_fragment) } ; is_fragment as u64 }) ; __bindgen_bitfield_unit . set (1usize , 1u8 , { let is_non_first_fragment : u8 = unsafe { :: std :: mem :: transmute (is_non_first_fragment) } ; is_non_first_fragment as u64 }) ; __bindgen_bitfield_unit . set (2usize , 1u8 , { let l4_hdr_truncated : u8 = unsafe { :: std :: mem :: transmute (l4_hdr_truncated) } ; l4_hdr_truncated as u64 }) ; __bindgen_bitfield_unit . set (3usize , 5u8 , { let unused : u8 = unsafe { :: std :: mem :: transmute (unused) } ; unused as u64 }) ; __bindgen_bitfield_unit } }
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct vnet_buffer_opaque_t__bindgen_ty_1__bindgen_ty_1__bindgen_ty_1__bindgen_ty_3__bindgen_ty_2__bindgen_ty_1__bindgen_ty_2
@@ -5774,6 +5787,30 @@ pub type vnet_interface_eeprom_read_t = ::std::option::Option<
         eeprom: *mut *mut vnet_interface_eeprom_t,
     ) -> *mut clib_error_t,
 >;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_UNKNOWN: vnet_hw_if_speed_t = 0;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_10M: vnet_hw_if_speed_t = 1;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_100M: vnet_hw_if_speed_t = 2;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_1G: vnet_hw_if_speed_t = 4;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_2_5G: vnet_hw_if_speed_t = 8;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_5G: vnet_hw_if_speed_t = 16;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_10G: vnet_hw_if_speed_t = 32;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_20G: vnet_hw_if_speed_t = 64;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_25G: vnet_hw_if_speed_t = 128;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_40G: vnet_hw_if_speed_t = 256;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_50G: vnet_hw_if_speed_t = 512;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_56G: vnet_hw_if_speed_t = 1024;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_100G: vnet_hw_if_speed_t = 2048;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_200G: vnet_hw_if_speed_t = 4096;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_400G: vnet_hw_if_speed_t = 8192;
+pub const vnet_hw_if_speed_t_VNET_HW_IF_SPEED_800G: vnet_hw_if_speed_t = 16384;
+pub type vnet_hw_if_speed_t = ::std::os::raw::c_uint;
+pub type vnet_interface_set_link_speed_function_t = ::std::option::Option<
+    unsafe extern "C" fn(
+        vnm: *mut vnet_main_t,
+        hw_if_index: u32_,
+        speed: vnet_hw_if_speed_t,
+    ) -> *mut clib_error_t,
+>;
 pub const vnet_flow_dev_op_t_VNET_FLOW_DEV_OP_ADD_FLOW: vnet_flow_dev_op_t = 0;
 pub const vnet_flow_dev_op_t_VNET_FLOW_DEV_OP_DEL_FLOW: vnet_flow_dev_op_t = 1;
 pub const vnet_flow_dev_op_t_VNET_FLOW_DEV_OP_GET_COUNTER: vnet_flow_dev_op_t = 2;
@@ -5783,9 +5820,17 @@ pub type vnet_flow_dev_ops_function_t = ::std::option::Option<
     unsafe extern "C" fn(
         vnm: *mut vnet_main_t,
         op: vnet_flow_dev_op_t,
-        hw_if_index: u32_,
+        dev_instance: u32_,
         index: u32_,
-        private_data: *mut uword,
+    ) -> ::std::os::raw::c_int,
+>;
+pub type vnet_flow_async_dev_ops_function_t = ::std::option::Option<
+    unsafe extern "C" fn(
+        vnm: *mut vnet_main_t,
+        op: vnet_flow_dev_op_t,
+        dev_instance: u32_,
+        flow_indices: *mut u32_,
+        template_index: u32_,
     ) -> ::std::os::raw::c_int,
 >;
 #[repr(C)]
@@ -5841,6 +5886,8 @@ pub struct _vnet_device_class {
         ) -> ::std::os::raw::c_int,
     >,
     pub flow_ops_function: vnet_flow_dev_ops_function_t,
+    pub flow_template_ops_function: vnet_flow_dev_ops_function_t,
+    pub flow_async_ops_function: vnet_flow_async_dev_ops_function_t,
     pub format_device_name: format_function_t,
     pub unformat_device_name: unformat_function_t,
     pub format_device: format_function_t,
@@ -5866,6 +5913,7 @@ pub struct _vnet_device_class {
     pub mac_addr_add_del_function: vnet_interface_add_del_mac_address_function_t,
     pub set_rss_queues_function: vnet_interface_rss_queues_set_t,
     pub eeprom_read_function: vnet_interface_eeprom_read_t,
+    pub set_link_speed_function: vnet_interface_set_link_speed_function_t,
     pub vnet_tm_sys_impl: *mut vnet_tm_system_t,
 }
 impl Default for _vnet_device_class {
@@ -6257,6 +6305,7 @@ pub struct vnet_hw_interface_t {
     pub cacheline1: __IncompleteArrayField<u8_>,
     pub name: *mut u8_,
     pub link_speed: u32_,
+    pub supported_link_speeds: u32_,
     pub output_node_next_index: u32_,
     pub hf: vnet_hash_fn_t,
     pub max_rate_bits_per_sec: f64_,
@@ -6690,6 +6739,7 @@ pub use self::vnet_sw_interface_flags_t_ as vnet_sw_interface_flags_t;
 pub struct vnet_hw_interface_nodes_t {
     pub output_node_index: u32_,
     pub tx_node_index: u32_,
+    pub dev_class_index: u32_,
 }
 #[repr(C)]
 #[repr(align(64))]

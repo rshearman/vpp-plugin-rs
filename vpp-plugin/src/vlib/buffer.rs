@@ -364,9 +364,16 @@ impl<FeatureData> BufferRef<FeatureData> {
             return len as u64 + self.total_length_not_including_first_buffer() as u64;
         }
 
-        // SAFETY: The buffer pointer is valid and the function is called in a valid context.
+        // SAFETY: The buffer pointer is valid and the function is called in a valid context. The
+        // last buffer and buffer count out-parameters are optional, and passing null for them is
+        // what VPP's own vlib_buffer_length_in_chain does.
         unsafe {
-            crate::bindings::vlib_buffer_length_in_chain_slow_path(vm.as_ptr(), self.as_ptr())
+            crate::bindings::vlib_buffer_length_in_chain_slow_path(
+                vm.as_ptr(),
+                self.as_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
         }
     }
 
