@@ -16,5 +16,5 @@ cargo test --workspace
 
 $(dirname "$0")/run "$@"
 
-grcov . /tmp/vpp-unittest-IntegrationTestCase/ /tmp/vpp-unittest-ExampleTestCase/ --binary-path target/debug -s . --ignore-not-existing --ignore 'target/*' --ignore '/*' -t html -o target/coverage
-rm *.profraw */*.profraw /tmp/vpp-unittest-IntegrationTestCase/*.profraw /tmp/vpp-unittest-ExampleTestCase/*.profraw
+grcov . /tmp/vpp-unittest-IntegrationTestCase/ /tmp/vpp-unittest-WorkerIntegrationTestCase/ /tmp/vpp-unittest-ExampleTestCase/ --binary-path target/debug -s . --ignore-not-existing --ignore 'target/*' --ignore '/*' -t html -o target/coverage
+rm *.profraw */*.profraw /tmp/vpp-unittest-IntegrationTestCase/*.profraw /tmp/vpp-unittest-WorkerIntegrationTestCase/*.profraw /tmp/vpp-unittest-ExampleTestCase/*.profraw

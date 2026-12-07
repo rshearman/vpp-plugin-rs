@@ -9,7 +9,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 futures = "0.3.32"
-lazy_static = "1.5.0"
 vpp-plugin = { path = "../vpp-plugin", features = ["process-node"] }
 
 [build-dependencies]
