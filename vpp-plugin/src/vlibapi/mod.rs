@@ -19,6 +19,7 @@ use crate::{
         vl_api_helper_client_index_to_registration, vl_api_helper_send_msg, vl_api_registration_t,
         vl_msg_api_alloc, vl_msg_api_free,
     },
+    opaque::Opaque,
     vlib::BarrierHeldMainRef,
 };
 
@@ -272,7 +273,7 @@ pub trait EndianSwap {
 ///
 /// Use [`RegistrationScope::from_client_index`] to obtain a mutable reference.
 #[repr(transparent)]
-pub struct Registration(foreign_types::Opaque);
+pub struct Registration(Opaque);
 
 impl Registration {
     /// Construct a `&mut Registration` from a raw `vl_api_registration_t` pointer.
@@ -280,11 +281,11 @@ impl Registration {
     /// # Safety
     ///
     /// - `ptr` must be a valid, non-null pointer to a `vl_api_registration_t`.
-    /// - The caller must ensure exclusive mutable access for the returned lifetime `'a` (no other
-    ///   references or concurrent uses may alias the same underlying registration for the
-    ///   duration of the returned borrow).
-    /// - The pointer must remain valid for the returned lifetime and must not be freed or
+    /// - The pointer must remain valid for the returned lifetime `'a` and must not be freed or
     ///   invalidated while the borrow is active.
+    /// - The registration may be accessed through other references and pointers during that
+    ///   lifetime, including by VPP and through other `&mut Registration`s for the same
+    ///   registration, but such accesses must not race with uses of the returned reference.
     pub unsafe fn from_ptr_mut<'a>(ptr: *mut vl_api_registration_t) -> &'a mut Self {
         // SAFETY: The safety requirements are documented in the function's safety comment.
         unsafe { &mut *(ptr as *mut _) }

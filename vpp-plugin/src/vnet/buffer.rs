@@ -17,6 +17,7 @@ use crate::{
         VNET_BUFFER_F_SPAN_CLONE, VNET_BUFFER_F_VLAN_1_DEEP, VNET_BUFFER_F_VLAN_2_DEEP,
         feature_main, vlib_rx_or_tx_t_VLIB_RX, vlib_rx_or_tx_t_VLIB_TX, vnet_buffer_opaque_t,
     },
+    opaque::Opaque,
     vnet::types::SwIfIndex,
 };
 
@@ -75,16 +76,18 @@ impl crate::vlib::buffer::BufferFlags {
 /// A `&mut BufferRef` is equivalent to a `vnet_buffer_opaque_t *` in C (a `*vnet_buffer_opaque_t`
 /// in Rust).
 #[repr(transparent)]
-pub struct BufferRef(foreign_types::Opaque);
+pub struct BufferRef(Opaque);
 
 impl BufferRef {
     /// Create a `&BufferRef` from a raw pointer
     ///
     /// # Safety
     ///
-    /// - The pointer must be a valid and properly initialised `vlib_buffer_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be a valid and properly initialised `vnet_buffer_opaque_t` (i.e. the
+    ///   `opaque` field of a `vlib_buffer_t`), and must stay valid for the lifetime of the returned
+    ///   object.
+    /// - During that lifetime, the `vnet_buffer_opaque_t` must not be mutated other than through
+    ///   the returned object (or references and pointers derived from it).
     #[inline(always)]
     pub unsafe fn from_ptr<'a>(ptr: *const vnet_buffer_opaque_t) -> &'a BufferRef {
         // SAFETY: The safety requirements are documented in the function's safety comment.
@@ -95,9 +98,11 @@ impl BufferRef {
     ///
     /// # Safety
     ///
-    /// - The pointer must be a valid and properly initialised `vlib_buffer_t`.
-    /// - The pointer must stay valid and the contents must not be mutated for the duration of the
-    ///   lifetime of the returned object.
+    /// - The pointer must be a valid and properly initialised `vnet_buffer_opaque_t` (i.e. the
+    ///   `opaque` field of a `vlib_buffer_t`), and must stay valid for the lifetime of the returned
+    ///   object.
+    /// - During that lifetime, the `vnet_buffer_opaque_t` must not be mutated other than through
+    ///   the returned object (or references and pointers derived from it).
     #[inline(always)]
     pub unsafe fn from_ptr_mut<'a>(ptr: *mut vnet_buffer_opaque_t) -> &'a mut BufferRef {
         // SAFETY: The safety requirements are documented in the function's safety comment.
@@ -120,7 +125,7 @@ impl BufferRef {
     pub fn set_rx_sw_if_index(&mut self, sw_if_index: SwIfIndex) {
         // SAFETY: since the reference to self is valid, so must be the pointer
         unsafe {
-            (*self.as_ptr()).sw_if_index[vlib_rx_or_tx_t_VLIB_TX as usize] = sw_if_index.into()
+            (*self.as_ptr()).sw_if_index[vlib_rx_or_tx_t_VLIB_RX as usize] = sw_if_index.into()
         };
     }
 
@@ -242,5 +247,28 @@ impl<FeatureData: Copy> crate::vlib::BufferRef<FeatureData> {
         // field of a valid buffer. Writes through the reference are sound because both members
         // are u32 and so no value written to the reference can be invalid for the other member.
         unsafe { &mut self.as_metadata_mut().__bindgen_anon_1.current_config_index }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{bindings::vlib_buffer_t, vlib, vnet::types::SwIfIndex};
+
+    #[test]
+    fn sw_if_index() {
+        let mut buffer = vlib_buffer_t::default();
+        // SAFETY: the buffer is valid and initialised, and is only accessed through the returned
+        // reference for its lifetime
+        let b = unsafe { vlib::BufferRef::<()>::from_ptr_mut(&mut buffer) };
+
+        b.vnet_buffer_mut().set_rx_sw_if_index(SwIfIndex::new(1));
+        b.vnet_buffer_mut()
+            .set_tx_sw_if_index(Some(SwIfIndex::new(2)));
+        assert_eq!(b.vnet_buffer().rx_sw_if_index(), SwIfIndex::new(1));
+        assert_eq!(b.vnet_buffer().tx_sw_if_index(), Some(SwIfIndex::new(2)));
+
+        b.vnet_buffer_mut().set_tx_sw_if_index(None);
+        assert_eq!(b.vnet_buffer().rx_sw_if_index(), SwIfIndex::new(1));
+        assert_eq!(b.vnet_buffer().tx_sw_if_index(), None);
     }
 }
