@@ -6,7 +6,7 @@ env:
   rust_stable: stable
   rust_clippy: '1.99.1'
   rust_nightly: nightly-2026-11-05
-  vpp: '26.06'
+  vpp: '26.10'
   CCACHE_DIR: ${{ github.workspace }}/.ccache
 
 jobs:
