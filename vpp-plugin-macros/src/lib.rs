@@ -500,6 +500,14 @@ pub fn derive_error_counters(input: TokenStream) -> TokenStream {
     }
 }
 
+/// Builds a message for a generated `const_assert!`, prefixed with the node type's name
+///
+/// The prefix matters because the compiler reports a failed assertion at the attribute macro
+/// invocation, which doesn't otherwise say which associated type of which node is at fault.
+fn const_assert_msg(ident: &syn::Ident, msg: &str) -> syn::LitStr {
+    syn::LitStr::new(&format!("{ident}: {msg}"), ident.span())
+}
+
 const CPU_MARCH_TO_CPU_AND_TARGET_FEATURE: &[(&str, Option<&str>, Option<&str>)] = &[
     // VPP's baseline variant (`CLIB_MARCH_VARIANT_TYPE`, priority 0), built for the crate's
     // target baseline on every architecture. VPP picks the highest-priority registered variant
@@ -601,7 +609,8 @@ impl Node {
 /// - `name`: (required, string literal) The name of the VPP node.
 /// - `instance`: (required, ident) The instance of the node.
 /// - `runtime_data_default`: (optional, ident) An identifier for a constant value of type
-///   `Node::RuntimeData` to use as the default runtime data for this node.
+///   `Node::RuntimeData` to use as the default runtime data for this node. A value of any
+///   other type is a compile error.
 /// - `format_trace`: (optional, ident) An identifier for a function with the signature
 ///   `fn(&mut MainRef, &mut NodeRef<...>, &TraceData) -> String` to format trace
 ///   data for this node.
@@ -700,6 +709,43 @@ pub fn vlib_node(attributes: TokenStream, s: TokenStream) -> TokenStream {
         let name = name.expect("Missing attribute \"name\". This is required.");
         let name_lit = format!("{}\0", name.value());
         let instance = instance.expect("Missing attribute \"instance\". This is required.");
+        let msg_runtime_data_zero = const_assert_msg(
+            &ident,
+            "Node::RuntimeData must be zero-sized unless runtime_data_default is given",
+        );
+        let msg_runtime_data_size = const_assert_msg(
+            &ident,
+            "Node::RuntimeData is larger than vlib::node::RUNTIME_DATA_SIZE",
+        );
+        let msg_runtime_data_align = const_assert_msg(
+            &ident,
+            "Node::RuntimeData alignment is larger than vlib::node::RUNTIME_DATA_ALIGN",
+        );
+        let msg_trace_data_size = const_assert_msg(
+            &ident,
+            "Node::TraceData is larger than vlib::node::TRACE_DATA_MAX_SIZE",
+        );
+        let msg_trace_data_align = const_assert_msg(
+            &ident,
+            "Node::TraceData alignment is larger than vlib::node::TRACE_DATA_ALIGN",
+        );
+        let msg_vector_size =
+            const_assert_msg(&ident, "Node::Vector is larger than 255 bytes (u8::MAX)");
+        let msg_vector_align = const_assert_msg(
+            &ident,
+            "Node::Vector alignment is larger than vlib::node::FRAME_DATA_ALIGN",
+        );
+        let msg_aux_size = const_assert_msg(&ident, "Node::Aux is larger than 255 bytes (u8::MAX)");
+        let msg_aux_align = const_assert_msg(
+            &ident,
+            "Node::Aux alignment is larger than vlib::node::FRAME_DATA_ALIGN",
+        );
+        let msg_scalar_size =
+            const_assert_msg(&ident, "Node::Scalar is larger than 65535 bytes (u16::MAX)");
+        let msg_scalar_align = const_assert_msg(
+            &ident,
+            "Node::Scalar alignment is larger than vlib::node::FRAME_DATA_ALIGN",
+        );
         let reg_ident =
             syn::parse_str::<syn::Ident>(format!("{}_NODE_REGISTRATION", ident).as_ref())
                 .expect("Unable to create identifier");
@@ -738,10 +784,17 @@ pub fn vlib_node(attributes: TokenStream, s: TokenStream) -> TokenStream {
         let runtime_data = match runtime_data_default {
             Some(runtime_data_default) => {
                 // It would be ideal to use #runtime_data::default() here, but we cannot call that in a const context and we need to here
-                quote!(::std::ptr::addr_of!(#runtime_data_default) as *mut ::std::os::raw::c_void)
+                // VPP copies size_of::<RuntimeData>() bytes from this pointer, so ensure the
+                // default really is a RuntimeData by assigning it to a pointer of that type,
+                // since an `as` cast would accept a pointer to any type.
+                quote::quote_spanned!(runtime_data_default.span()=> {
+                    let runtime_data_default: *const <#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData =
+                        ::std::ptr::addr_of!(#runtime_data_default);
+                    runtime_data_default as *mut ::std::os::raw::c_void
+                })
             }
             None => quote!({
-                ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() == 0);
+                ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() == 0, #msg_runtime_data_zero);
                 std::ptr::null_mut()
             }),
         };
@@ -848,26 +901,30 @@ pub fn vlib_node(attributes: TokenStream, s: TokenStream) -> TokenStream {
                     name: #name_lit.as_ptr() as *mut ::std::os::raw::c_char,
                     type_: ::vpp_plugin::bindings::vlib_node_type_t_VLIB_NODE_TYPE_INTERNAL,
                     error_counters: <<#ident as ::vpp_plugin::vlib::node::Node>::Errors as ::vpp_plugin::vlib::node::ErrorCounters>::C_DESCRIPTIONS.as_ptr().cast_mut(),
-                    format_trace: #format_trace,
+                    format_trace: {
+                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::TraceData>() <= ::vpp_plugin::vlib::node::TRACE_DATA_MAX_SIZE, #msg_trace_data_size);
+                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::TraceData>() <= ::vpp_plugin::vlib::node::TRACE_DATA_ALIGN, #msg_trace_data_align);
+                        #format_trace
+                    },
                     runtime_data: #runtime_data,
                     runtime_data_bytes: {
-                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() <= u8::MAX as usize);
-                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() <= ::vpp_plugin::vlib::node::RUNTIME_DATA_ALIGN);
+                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() <= ::vpp_plugin::vlib::node::RUNTIME_DATA_SIZE, #msg_runtime_data_size);
+                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() <= ::vpp_plugin::vlib::node::RUNTIME_DATA_ALIGN, #msg_runtime_data_align);
                         ::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::RuntimeData>() as u8
                     },
                     vector_size: {
-                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Vector>() <= u8::MAX as usize);
-                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Vector>() <= ::vpp_plugin::vlib::node::FRAME_DATA_ALIGN);
+                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Vector>() <= u8::MAX as usize, #msg_vector_size);
+                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Vector>() <= ::vpp_plugin::vlib::node::FRAME_DATA_ALIGN, #msg_vector_align);
                         ::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Vector>() as u8
                     },
                     aux_size: {
-                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Aux>() <= u8::MAX as usize);
-                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Aux>() <= ::vpp_plugin::vlib::node::FRAME_DATA_ALIGN);
+                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Aux>() <= u8::MAX as usize, #msg_aux_size);
+                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Aux>() <= ::vpp_plugin::vlib::node::FRAME_DATA_ALIGN, #msg_aux_align);
                         ::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Aux>() as u8
                     },
                     scalar_size: {
-                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Scalar>() <= u16::MAX as usize);
-                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Scalar>() <= ::vpp_plugin::vlib::node::FRAME_DATA_ALIGN);
+                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Scalar>() <= u16::MAX as usize, #msg_scalar_size);
+                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Scalar>() <= ::vpp_plugin::vlib::node::FRAME_DATA_ALIGN, #msg_scalar_align);
                         ::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::node::Node>::Scalar>() as u16
                     },
                     n_errors: <<#ident as ::vpp_plugin::vlib::node::Node>::Errors as ::vpp_plugin::vlib::node::ErrorCounters>::C_DESCRIPTIONS.len()
@@ -1329,7 +1386,8 @@ pub fn vlib_cli_command(attributes: TokenStream, function: TokenStream) -> Token
 /// - `name`: (required, string literal) The name of the process node
 /// - `instance`: (required, ident) The instance of the node.
 /// - `runtime_data_default`: (optional, ident) An identifier for a constant value of type
-///   `Node::RuntimeData` to use as the default runtime data for this node.
+///   `ProcessNode::RuntimeData` to use as the default runtime data for this node. A value of
+///   any other type is a compile error.
 /// - `log2_stack_bytes`: (optional, integer literal) Log2 of process stack size in bytes.
 ///   Defaults to 0. The value will be set to a minimum value by VPP if smaller.
 ///
@@ -1423,6 +1481,18 @@ pub fn vlib_process_node(attributes: TokenStream, item: TokenStream) -> TokenStr
         let name = name.expect("Missing attribute \"name\". This is required.");
         let name_lit = format!("{}\0", name);
         let instance = instance.expect("Missing attribute \"instance\". This is required.");
+        let msg_runtime_data_zero = const_assert_msg(
+            &ident,
+            "ProcessNode::RuntimeData must be zero-sized unless runtime_data_default is given",
+        );
+        let msg_runtime_data_size = const_assert_msg(
+            &ident,
+            "ProcessNode::RuntimeData is larger than vlib::node::RUNTIME_DATA_SIZE",
+        );
+        let msg_runtime_data_align = const_assert_msg(
+            &ident,
+            "ProcessNode::RuntimeData alignment is larger than vlib::node::RUNTIME_DATA_ALIGN",
+        );
         let reg_ident =
             syn::parse_str::<syn::Ident>(format!("{}_NODE_REGISTRATION", ident).as_ref())
                 .expect("Unable to create identifier");
@@ -1438,10 +1508,17 @@ pub fn vlib_process_node(attributes: TokenStream, item: TokenStream) -> TokenStr
         let runtime_data = match runtime_data_default {
             Some(runtime_data_default) => {
                 // It would be ideal to use #runtime_data::default() here, but we cannot call that in a const context and we need to here
-                quote!(::std::ptr::addr_of!(#runtime_data_default) as *mut ::std::os::raw::c_void)
+                // VPP copies size_of::<RuntimeData>() bytes from this pointer, so ensure the
+                // default really is a RuntimeData by assigning it to a pointer of that type,
+                // since an `as` cast would accept a pointer to any type.
+                quote::quote_spanned!(runtime_data_default.span()=> {
+                    let runtime_data_default: *const <#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData =
+                        ::std::ptr::addr_of!(#runtime_data_default);
+                    runtime_data_default as *mut ::std::os::raw::c_void
+                })
             }
             None => quote!({
-                ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData>() == 0);
+                ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData>() == 0, #msg_runtime_data_zero);
                 std::ptr::null_mut()
             }),
         };
@@ -1493,8 +1570,8 @@ pub fn vlib_process_node(attributes: TokenStream, item: TokenStream) -> TokenStr
                     error_counters: <<#ident as ::vpp_plugin::vlib::ProcessNode>::Errors as ::vpp_plugin::vlib::node::ErrorCounters>::C_DESCRIPTIONS.as_ptr().cast_mut(),
                     runtime_data: #runtime_data,
                     runtime_data_bytes: {
-                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData>() <= u8::MAX as usize);
-                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData>() <= ::vpp_plugin::vlib::node::RUNTIME_DATA_ALIGN);
+                        ::vpp_plugin::const_assert!(::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData>() <= ::vpp_plugin::vlib::node::RUNTIME_DATA_SIZE, #msg_runtime_data_size);
+                        ::vpp_plugin::const_assert!(::std::mem::align_of::<<#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData>() <= ::vpp_plugin::vlib::node::RUNTIME_DATA_ALIGN, #msg_runtime_data_align);
                         ::std::mem::size_of::<<#ident as ::vpp_plugin::vlib::ProcessNode>::RuntimeData>() as u8
                     },
                     n_errors: <<#ident as ::vpp_plugin::vlib::ProcessNode>::Errors as ::vpp_plugin::vlib::node::ErrorCounters>::C_DESCRIPTIONS.len()

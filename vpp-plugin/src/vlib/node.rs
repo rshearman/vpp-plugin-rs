@@ -38,6 +38,34 @@ pub const FRAME_DATA_ALIGN: usize = crate::bindings::VLIB_FRAME_DATA_ALIGN as us
 // Ref: CLIB_ALIGN_MARK (runtime_data_pad, 8) in vlib_node_runtime_t struct definition
 pub const RUNTIME_DATA_ALIGN: usize = 8;
 
+/// Maximum size of runtime data
+///
+/// Runtime data lives in the tail of `vlib_node_runtime_t`, so this is the space between the
+/// `runtime_data` field and the end of the struct.
+///
+/// Corresponds to `VLIB_NODE_RUNTIME_DATA_SIZE` in VPP.
+pub const RUNTIME_DATA_SIZE: usize = std::mem::size_of::<crate::bindings::vlib_node_runtime_t>()
+    - std::mem::offset_of!(crate::bindings::vlib_node_runtime_t, runtime_data);
+
+/// Size of the placeholder buffer VPP returns from `vlib_add_trace` for untraced buffers
+// Ref: vec_validate_aligned (vnet_trace_placeholder, 2048, CLIB_CACHE_LINE_BYTES) in
+// vlib/trace.c, together with the ASSERT in vlib_add_trace_inline that the placeholder can hold
+// the trace data plus a trace header.
+const TRACE_PLACEHOLDER_SIZE: usize = 2048;
+
+/// Maximum size of trace data
+///
+/// When a buffer isn't being traced, VPP's `vlib_add_trace` returns a shared placeholder buffer
+/// instead of a trace record, and that placeholder must also be able to hold a trace header.
+pub const TRACE_DATA_MAX_SIZE: usize =
+    TRACE_PLACEHOLDER_SIZE - std::mem::size_of::<crate::bindings::vlib_trace_header_t>();
+
+/// Maximum alignment of trace data
+///
+/// Trace data immediately follows a `vlib_trace_header_t`, so is only guaranteed to have that
+/// type's alignment.
+pub const TRACE_DATA_ALIGN: usize = std::mem::align_of::<crate::bindings::vlib_trace_header_t>();
+
 /// Trait for defining next nodes of a VPP node
 ///
 /// Typically this trait is implemented automatically using the [`vpp_plugin_macros::NextNodes`]
@@ -535,18 +563,45 @@ impl<N: ProcessNode> NodeRef<N> {
 /// Trait for defining a VPP node
 pub trait Node {
     /// Type of vector data sent to the node
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be non-zero and at most 255 bytes (`u8::MAX`), since VPP stores it in
+    ///   the `u8` `vector_size` field of the node registration.
+    /// - The alignment must be at most [`FRAME_DATA_ALIGN`].
+    ///
+    /// The upper bounds are checked at compile time by the [`vpp_plugin_macros::vlib_node`]
+    /// attribute macro.
     type Vector;
     /// Type of scalar data sent to the node
     ///
     /// The scalar data is shared between all vector elements in a frame.
     ///
     /// This is rarely used and can be set to `()` if not needed.
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most 65535 bytes (`u16::MAX`), since VPP stores it in the `u16`
+    ///   `scalar_size` field of the node registration.
+    /// - The alignment must be at most [`FRAME_DATA_ALIGN`].
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_node`] attribute
+    /// macro.
     type Scalar;
     /// Type of auxiliary data sent to the node
     ///
     /// The auxiliary data is per-vector.
     ///
     /// This is rarely used and can be set to `()` if not needed.
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most 255 bytes (`u8::MAX`), since VPP stores it in the `u8`
+    ///   `aux_size` field of the node registration.
+    /// - The alignment must be at most [`FRAME_DATA_ALIGN`].
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_node`] attribute
+    /// macro.
     type Aux;
 
     /// Type defining the next nodes of this node
@@ -556,6 +611,16 @@ pub trait Node {
     /// Type defining the runtime data of this node
     ///
     /// This data is per-node instance and per-thread.
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most [`RUNTIME_DATA_SIZE`] (56 bytes). The runtime data is stored
+    ///   in the tail of VPP's 128-byte `vlib_node_runtime_t`, so larger types would overflow
+    ///   into adjacent memory.
+    /// - The alignment must be at most [`RUNTIME_DATA_ALIGN`].
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_node`] attribute
+    /// macro.
     // Send + Copy due to:
     //     if (vec_len (n->runtime_data) > 0)
     //       clib_memcpy (rt->runtime_data, n->runtime_data,
@@ -564,6 +629,17 @@ pub trait Node {
     //       clib_memset (rt->runtime_data, 0, VLIB_NODE_RUNTIME_DATA_SIZE);
     type RuntimeData: Send + Copy;
     /// Type defining the trace data of this node
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most [`TRACE_DATA_MAX_SIZE`] (2032 bytes). When a buffer isn't
+    ///   being traced, VPP hands out a shared 2048-byte placeholder in place of a trace record,
+    ///   and that must also hold the 16-byte trace header.
+    /// - The alignment must be at most [`TRACE_DATA_ALIGN`] (8 bytes), the alignment of the
+    ///   `vlib_trace_header_t` that the trace data follows.
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_node`] attribute
+    /// macro, and by [`BufferRef::add_trace`] when it is instantiated.
     // Send due to display from main thread, writing from worker threads.
     // Copy because no destructor will be called on TraceData (since it's discard inside VPP
     // code), and Copy is mutually exclusive with implementing the Drop trait. This isn't a
@@ -580,6 +656,19 @@ pub trait Node {
     /// This is available when the node is used as a feature node invoked from a feature arc.
     ///
     /// If the node is not used as a feature node, this type is not used and so can be set to `()`.
+    ///
+    /// # Size and alignment
+    ///
+    /// - There is no fixed size limit, but the data is stored in VPP's feature config heap
+    ///   rounded up to a whole number of `u32` words, so it should be kept small.
+    /// - The alignment must be at most
+    ///   [`FEATURE_DATA_ALIGN`](crate::vnet::feature::FEATURE_DATA_ALIGN) (4 bytes), since the
+    ///   config heap is a vector of `u32` and gives no stronger alignment.
+    ///
+    /// The alignment is checked at compile time by
+    /// [`FeatureRegistration::new`](crate::vnet::feature::FeatureRegistration::new) (and so by
+    /// the [`vnet_feature_init!`](crate::vnet_feature_init) macro), and when the feature data is
+    /// read from a buffer.
     // Send due to setting on main thread and retrieval on worker threads
     type FeatureData: Send;
 

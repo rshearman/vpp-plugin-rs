@@ -6,7 +6,8 @@
 use std::{marker::PhantomData, ops::Deref, panic::Location};
 
 use crate::bindings::{
-    vlib_main_t, vlib_worker_thread_barrier_release, vlib_worker_thread_barrier_sync_int,
+    vlib_main_t, vlib_thread_main, vlib_worker_thread_barrier_release,
+    vlib_worker_thread_barrier_sync_int,
 };
 
 pub mod sync;
@@ -80,6 +81,18 @@ impl MainRef {
             vm: self,
             _phantom: PhantomData,
         }
+    }
+
+    /// Returns the number of VPP threads, including the main thread
+    ///
+    /// The value is final from the point at which init functions are called. If called from an
+    /// early config function, it may not yet reflect the number of threads including configured
+    /// workers.
+    pub fn num_threads(&self) -> u32 {
+        // SAFETY: `vlib_thread_main` is a static that is only written to during startup, before
+        // init functions are called and worker threads are started, so there is no concurrent
+        // access. `addr_of!` avoids creating a reference to the `static mut`.
+        unsafe { (*std::ptr::addr_of!(vlib_thread_main)).n_vlib_mains }
     }
 }
 
