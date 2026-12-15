@@ -181,8 +181,15 @@ unsafe fn vnet_get_config_data<FeatureData: Copy>(
     config_string_heap: *const u32,
     config_index: &mut u32,
 ) -> (u32, FeatureData) {
+    const {
+        assert!(
+            std::mem::align_of::<FeatureData>() <= crate::vnet::feature::FEATURE_DATA_ALIGN,
+            "Node::FeatureData alignment is too large"
+        );
+    }
     // SAFETY: function preconditions mean that this pointer arithmetic is valid and matches what
-    // VPP expects
+    // VPP expects, and the data is suitably aligned since the heap is u32-aligned and
+    // FeatureData's alignment has been checked above to be no greater than that
     unsafe {
         let index = *config_index;
 

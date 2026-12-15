@@ -52,6 +52,16 @@ pub trait ProcessNode {
     /// Type defining the runtime data of this node
     ///
     /// This data is per-node instance and per-thread.
+    ///
+    /// # Size and alignment
+    ///
+    /// - The size must be at most [`RUNTIME_DATA_SIZE`](crate::vlib::node::RUNTIME_DATA_SIZE)
+    ///   (56 bytes). The runtime data is stored in the tail of VPP's 128-byte
+    ///   `vlib_node_runtime_t`, so larger types would overflow into adjacent memory.
+    /// - The alignment must be at most [`RUNTIME_DATA_ALIGN`](crate::vlib::node::RUNTIME_DATA_ALIGN).
+    ///
+    /// Both are checked at compile time by the [`vpp_plugin_macros::vlib_process_node`]
+    /// attribute macro.
     // Send + Copy due to:
     //     if (vec_len (n->runtime_data) > 0)
     //       clib_memcpy (rt->runtime_data, n->runtime_data,
