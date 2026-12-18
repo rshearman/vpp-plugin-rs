@@ -80,6 +80,21 @@ struct IpUdpHeader {
     pub udp: UdpHeader,
 }
 
+impl IpUdpHeader {
+    /// Get a reference to the IPv4 and UDP headers at the start of `bytes`
+    ///
+    /// Returns `None` if `bytes` is too short to contain them.
+    fn from_bytes(bytes: &[u8]) -> Option<&Self> {
+        if bytes.len() < std::mem::size_of::<Self>() {
+            return None;
+        }
+        // SAFETY: `bytes` is long enough to hold an `IpUdpHeader`, which has an alignment of 1
+        // since it is packed, and consists only of integer fields so is valid for any bit
+        // pattern. The returned reference has the same lifetime as `bytes`.
+        Some(unsafe { &*bytes.as_ptr().cast::<Self>() })
+    }
+}
+
 #[derive(Copy, Clone)]
 struct TestTrace {
     header: IpUdpHeader,
@@ -218,61 +233,65 @@ impl vlib::node::Node for TestNode {
                     node: &mut vlib::NodeRuntimeRef<TestNode>,
                     b0: &mut vlib::BufferRef<()>,
                 ) -> FeatureNextNode<TestNextNode> {
-                    unsafe {
-                        if usize::from(b0.current_length()) < std::mem::size_of::<IpUdpHeader>() {
-                            b0.set_error(node, TestErrorCounter::Drop);
-                            return TestNextNode::Drop.into();
+                    // Copy the headers so that the buffer can be mutated below
+                    let Some(&ip_udp) = IpUdpHeader::from_bytes(b0.current_data()) else {
+                        b0.set_error(node, TestErrorCounter::Drop);
+                        return TestNextNode::Drop.into();
+                    };
+
+                    let next = match u16::from_be(ip_udp.udp.dst_port) {
+                        // 1 falls through into default case to test the simple case
+                        2 => FeatureNextNode::NextFeature,
+                        3 => {
+                            node.increment_error_counter(vm, TestErrorCounter::Drop, 1);
+                            TestNextNode::Drop.into()
                         }
-
-                        let ip_udp: *const IpUdpHeader = b0.current_ptr_mut() as *const IpUdpHeader;
-
-                        let next = match u16::from_be((*ip_udp).udp.dst_port) {
-                            // 1 falls through into default case to test the simple case
-                            2 => FeatureNextNode::NextFeature,
-                            3 => {
-                                node.increment_error_counter(vm, TestErrorCounter::Drop, 1);
-                                TestNextNode::Drop.into()
-                            }
-                            4 => {
-                                increment_drop_counter_cached(vm, node, 1);
-                                TestNextNode::Drop.into()
-                            }
-                            5 => {
+                        4 => {
+                            increment_drop_counter_cached(vm, node, 1);
+                            TestNextNode::Drop.into()
+                        }
+                        5 => {
+                            // SAFETY: this runs in a node function, so on a VPP worker or the
+                            // main thread, and index 0 is allocated at plugin initialisation.
+                            let counter = unsafe {
                                 SimpleCounterIndex::from_parts(&TEST_NODE.simple_counter, 0)
-                                    .increment(vm, 1);
-                                FeatureNextNode::NextFeature
-                            }
-                            6 => {
+                            };
+                            counter.increment(vm, 1);
+                            FeatureNextNode::NextFeature
+                        }
+                        6 => {
+                            // SAFETY: this runs in a node function, so on a VPP worker or the
+                            // main thread, and index 0 is allocated at plugin initialisation.
+                            let counter = unsafe {
                                 CombinedCounterIndex::from_parts(&TEST_NODE.combined_counter, 0)
-                                    .increment(vm, 1, b0.length_in_chain(vm));
-                                FeatureNextNode::NextFeature
-                            }
-                            7 => {
-                                if let Some(src_port) = *TEST_NODE.udp_src_port_deny_policy.read(vm)
-                                {
-                                    if u16::from_be((*ip_udp).udp.src_port) == src_port {
-                                        b0.set_error(node, TestErrorCounter::Drop);
-                                        TestNextNode::Drop.into()
-                                    } else {
-                                        FeatureNextNode::NextFeature
-                                    }
+                            };
+                            counter.increment(vm, 1, b0.length_in_chain(vm));
+                            FeatureNextNode::NextFeature
+                        }
+                        7 => {
+                            if let Some(src_port) = *TEST_NODE.udp_src_port_deny_policy.read(vm) {
+                                if u16::from_be(ip_udp.udp.src_port) == src_port {
+                                    b0.set_error(node, TestErrorCounter::Drop);
+                                    TestNextNode::Drop.into()
                                 } else {
                                     FeatureNextNode::NextFeature
                                 }
+                            } else {
+                                FeatureNextNode::NextFeature
                             }
-                            _ => {
-                                b0.set_error(node, TestErrorCounter::Drop);
-                                TestNextNode::Drop.into()
-                            }
-                        };
-
-                        if unlikely(b0.flags().contains(vlib::BufferFlags::IS_TRACED)) {
-                            let t = b0.add_trace(vm, node);
-                            t.write(TestTrace { header: *ip_udp });
                         }
+                        _ => {
+                            b0.set_error(node, TestErrorCounter::Drop);
+                            TestNextNode::Drop.into()
+                        }
+                    };
 
-                        next
+                    if unlikely(b0.flags().contains(vlib::BufferFlags::IS_TRACED)) {
+                        let t = b0.add_trace(vm, node);
+                        t.write(TestTrace { header: ip_udp });
                     }
+
+                    next
                 }
             }
             generic_feature_node_x1(vm, node, frame, Impl)
@@ -359,12 +378,9 @@ impl vlib::node::Node for TestX4Node {
                     node: &mut vlib::NodeRuntimeRef<TestX4Node>,
                     b0: &mut vlib::BufferRef<<TestX4Node as vlib::node::Node>::FeatureData>,
                 ) {
-                    unsafe {
-                        let ip_udp = b0.current_ptr_mut() as *const IpUdpHeader;
-                        if usize::from(b0.current_length()) >= std::mem::size_of::<IpUdpHeader>() {
-                            let t = b0.add_trace(vm, node);
-                            t.write(TestTrace { header: *ip_udp });
-                        }
+                    if let Some(&header) = IpUdpHeader::from_bytes(b0.current_data()) {
+                        let t = b0.add_trace(vm, node);
+                        t.write(TestTrace { header });
                     }
                 }
             }
@@ -377,21 +393,17 @@ impl vlib::node::Node for TestX4Node {
                     node: &mut vlib::NodeRuntimeRef<TestX4Node>,
                     b0: &mut vlib::BufferRef<()>,
                 ) -> FeatureNextNode<TestNextNode> {
-                    unsafe {
-                        if usize::from(b0.current_length()) < std::mem::size_of::<IpUdpHeader>() {
+                    let Some(ip_udp) = IpUdpHeader::from_bytes(b0.current_data()) else {
+                        b0.set_error(node, TestErrorCounter::Drop);
+                        return TestNextNode::Drop.into();
+                    };
+
+                    match u16::from_be(ip_udp.udp.dst_port) {
+                        1 => {
                             b0.set_error(node, TestErrorCounter::Drop);
-                            return TestNextNode::Drop.into();
+                            TestNextNode::Drop.into()
                         }
-
-                        let ip_udp = b0.current_ptr_mut() as *const IpUdpHeader;
-
-                        match u16::from_be((*ip_udp).udp.dst_port) {
-                            1 => {
-                                b0.set_error(node, TestErrorCounter::Drop);
-                                TestNextNode::Drop.into()
-                            }
-                            _ => FeatureNextNode::NextFeature,
-                        }
+                        _ => FeatureNextNode::NextFeature,
                     }
                 }
             }

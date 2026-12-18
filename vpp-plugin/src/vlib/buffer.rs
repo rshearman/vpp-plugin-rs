@@ -103,6 +103,8 @@ impl<FeatureData> BufferRef<FeatureData> {
     ///
     /// - The pointer must be a valid and properly initialised `vlib_buffer_t`, and must stay valid
     ///   for the lifetime of the returned object.
+    /// - The `current_length` bytes starting at the buffer's current data offset must be
+    ///   initialised (see [`Self::current_data`]).
     /// - During that lifetime, the buffer, including its data, must not be mutated other than
     ///   through the returned object (or references and pointers derived from it).
     #[inline(always)]
@@ -117,6 +119,8 @@ impl<FeatureData> BufferRef<FeatureData> {
     ///
     /// - The pointer must be a valid and properly initialised `vlib_buffer_t`, and must stay valid
     ///   for the lifetime of the returned object.
+    /// - The `current_length` bytes starting at the buffer's current data offset must be
+    ///   initialised (see [`Self::current_data`]).
     /// - During that lifetime, the buffer, including its data, must not be mutated other than
     ///   through the returned object (or references and pointers derived from it).
     #[inline(always)]
@@ -200,7 +204,9 @@ impl<FeatureData> BufferRef<FeatureData> {
 
     /// Current length
     ///
-    /// Typically, this is the amount of packet data remaining from [`Self::current_ptr_mut`].
+    /// This is the number of bytes of data in this buffer starting at [`Self::current_ptr_mut`],
+    /// i.e. the length of [`Self::current_data`]. It doesn't include data in any subsequent
+    /// buffers in a chain.
     pub fn current_length(&self) -> u16 {
         self.as_metadata().current_length
     }
@@ -234,11 +240,14 @@ impl<FeatureData> BufferRef<FeatureData> {
     ///
     /// # Usage guidance
     ///
-    /// Note that the pointer returned may point to uninitialised data depending on the context.
-    /// In addition, depending on the context, the amount of remaining data may be less than
-    /// expected.
-    /// Finally, if remaining data is sufficient and it's initialised it may not have been validated
-    /// so care must be taken in determining whether or not lengths in the headers can be trusted.
+    /// The [`Self::current_length`] bytes starting at the returned pointer are initialised, but
+    /// any bytes beyond that may not be. Depending on the context, the amount of remaining data
+    /// may be less than expected, so [`Self::current_length`] must be checked before reading.
+    /// Finally, the data may not have been validated so care must be taken in determining whether
+    /// or not lengths in the headers can be trusted.
+    ///
+    /// For read-only access, [`Self::current_data`] provides the same data as a bounds-checked
+    /// slice without requiring unsafe code.
     pub fn current_ptr_mut(&mut self) -> *mut u8 {
         let data = self.data();
         let current_data = self.current_data_offset();
@@ -248,6 +257,35 @@ impl<FeatureData> BufferRef<FeatureData> {
         // SAFETY: current_data is asserted to be valid and point into valid (but possibly
         // unintialised) data or pre_data.
         unsafe { data.offset(current_data as isize) }
+    }
+
+    /// Get the current data as a slice
+    ///
+    /// The slice starts at the current data offset and is [`Self::current_length`] bytes long.
+    /// This only covers the data in this buffer, not any subsequent buffers in a chain.
+    ///
+    /// # Usage guidance
+    ///
+    /// The data may not have been validated, so care must be taken in determining whether or not
+    /// lengths in the headers can be trusted.
+    #[inline(always)]
+    pub fn current_data(&self) -> &[u8] {
+        let data = self.data();
+        let current_data = self.current_data_offset();
+
+        debug_assert!(current_data >= -(VLIB_BUFFER_PRE_DATA_SIZE as i16));
+
+        // SAFETY: current_data and current_length point into the buffer's data or pre_data, and
+        // the bytes covered by current_length are initialised (callers of unsafe functions that
+        // could make it otherwise, such as `put_uninit` and `advance`, are required to initialise
+        // the data first). The lifetime of the returned slice is tied to `&self`, which prevents
+        // mutation for its duration.
+        unsafe {
+            std::slice::from_raw_parts(
+                data.offset(current_data as isize),
+                self.current_length() as usize,
+            )
+        }
     }
 
     /// Check if the buffer has space to advance `l` bytes
@@ -266,6 +304,8 @@ impl<FeatureData> BufferRef<FeatureData> {
     /// - If `l` is positive, the buffer must have at least `l` bytes of data remaining.
     /// - If `l` is negative, the current data offset must be at least `-l` bytes from the start of
     ///   the buffer's data area (including pre-data).
+    /// - If `l` is negative, the `-l` bytes newly exposed at the start of the current data must
+    ///   be initialised before [`Self::current_data`] is called.
     pub unsafe fn advance(&mut self, l: i16) {
         debug_assert!(l < 0 || self.current_length() >= l as u16);
         debug_assert!(
@@ -298,7 +338,8 @@ impl<FeatureData> BufferRef<FeatureData> {
     /// allocated by [`super::MainRef::alloc_buffer`].
     ///
     /// The caller must ensure that the data is correctly initialised before passing the buffer to
-    /// code that assumes it is correctly initialised, such as enqueing the buffer another node.
+    /// code that assumes it is correctly initialised, such as enqueing the buffer another node or
+    /// calling [`Self::current_data`].
     pub unsafe fn put_uninit(&mut self, size: u16) -> *mut u8 {
         let p = self.tail_mut();
         *self.current_length_mut() += size;
@@ -453,6 +494,8 @@ impl<'a> BufferWithContext<'a> {
     /// # Safety
     /// - The buffer index must be valid and the caller must have ownership of the buffer it
     ///   corresponds to.
+    /// - The `current_length` bytes starting at the buffer's current data offset must be
+    ///   initialised (see [`BufferRef::current_data`]).
     pub unsafe fn from_parts(buffer: BufferIndex, vm: &'a MainRef) -> Self {
         Self {
             buffer: buffer.0,
@@ -474,9 +517,10 @@ impl<'a> BufferWithContext<'a> {
     pub fn as_buffer_ref(&mut self) -> &mut BufferRef<()> {
         let from = &[self.buffer];
         let mut b: ArrayVec<_, 1> = ArrayVec::new();
-        // SAFETY: capacity of b equals the length of from, `self.buffer` is a valid index and we
-        // force FeatureData to `()` since it isn't known and the buffer cannot be part of a
-        // feature arc.
+        // SAFETY: capacity of b equals the length of from, `self.buffer` is a valid index whose
+        // current data is initialised (both required by `from_parts` or ensured by
+        // `alloc_buffer`), and we force FeatureData to `()` since it isn't known and the buffer
+        // cannot be part of a feature arc.
         unsafe {
             self.vm.get_buffers(from, &mut b);
         }
@@ -603,6 +647,8 @@ impl MainRef {
     ///   corresponding to the indices in `from_indices`.
     /// - Each index in `from_indices` must be valid and the caller must have ownership of the
     ///   buffer it corresponds to.
+    /// - For each buffer, the `current_length` bytes starting at the buffer's current data offset
+    ///   must be initialised (see [`BufferRef::current_data`]).
     /// - Each buffer's `current_config_index` must be consistent with the `FeatureData` type. If
     ///   they are not known (i.e. because the caller the node isn't being executed in a feature
     ///   arc), FeatureData should be a zero-sized type such as `()`.
@@ -765,6 +811,8 @@ impl MainRef {
     ///   will be done by VPP at initialisation time).
     /// - The buffer state, such as `current_data` and `length` must be set according to the
     ///   preconditions of the next node.
+    /// - For each buffer, the `current_length` bytes starting at the buffer's current data offset
+    ///   must be initialised (see [`BufferRef::current_data`]).
     /// - Each entry in the `from` slice must be a valid index to a buffer.
     /// - Each entry in the `nexts` slice must be a valid next node index.
     #[inline(always)]
@@ -796,7 +844,10 @@ impl MainRef {
         // SAFETY: we have a reference to self so the pointer must also be valid, we pass in a
         // buffer pointer that is consistent with the number of buffers asked for, and on exit
         // of the function either the buffer value is filled in with a valid index we have
-        // ownership of or not depending on the return value of the function.
+        // ownership of or not depending on the return value of the function. Buffers have their
+        // metadata reset to the pool's template when the pool is created and when they are
+        // freed, so newly allocated buffers have a current length of zero and there is no current
+        // data that needs to be initialised.
         unsafe {
             let mut buffer = 0;
             let res = vlib_helper_buffer_alloc(self.as_ptr(), &mut buffer, 1);
@@ -823,9 +874,67 @@ mod tests {
     use arrayvec::ArrayVec;
 
     use crate::{
-        bindings::{CLIB_LOG2_CACHE_LINE_BYTES, vlib_buffer_main_t, vlib_buffer_t, vlib_main_t},
+        bindings::{
+            CLIB_LOG2_CACHE_LINE_BYTES, VLIB_BUFFER_PRE_DATA_SIZE, vlib_buffer_main_t,
+            vlib_buffer_t, vlib_main_t,
+        },
         vlib::{BufferRef, MainRef, node::FRAME_SIZE},
     };
+
+    #[test]
+    fn current_data() {
+        const PRE_DATA_SIZE: usize = VLIB_BUFFER_PRE_DATA_SIZE as usize;
+        const BUFFER_SIZE: usize = std::mem::size_of::<vlib_buffer_t>();
+        assert_eq!(std::mem::offset_of!(BufferMem, data), BUFFER_SIZE);
+
+        let mut b = BufferMem {
+            header: vlib_buffer_t::default(),
+            data: std::array::from_fn(|i| i as u8),
+        };
+        // Fill the pre-data, which occupies the end of vlib_buffer_t, with a distinct pattern
+        for (i, byte) in b.header.bindgen_union_field[BUFFER_SIZE - PRE_DATA_SIZE..]
+            .iter_mut()
+            .enumerate()
+        {
+            *byte = 0x80 | i as u8;
+        }
+        let data_ptr = b.data.as_ptr();
+
+        // SAFETY: the pointer is to a valid vlib_buffer_t with its data area following it, the
+        // pre-data and data are initialised, and `b` isn't accessed other than through the
+        // returned reference while it is in use.
+        let buf = unsafe { BufferRef::<()>::from_ptr_mut(std::ptr::addr_of_mut!(b.header)) };
+
+        // Empty
+        assert_eq!(buf.current_data(), &[] as &[u8]);
+        assert_eq!(buf.current_data().as_ptr(), data_ptr);
+
+        // From the start of the data area
+        *buf.current_length_mut() = 16;
+        assert_eq!(buf.current_data().as_ptr(), data_ptr);
+        assert_eq!(buf.current_data(), &(0..16).collect::<Vec<u8>>()[..]);
+
+        // Positive offset
+        *buf.current_data_offset_mut() = 8;
+        *buf.current_length_mut() = 4;
+        assert_eq!(buf.current_data().as_ptr(), data_ptr.wrapping_add(8));
+        assert_eq!(buf.current_data(), &[8, 9, 10, 11]);
+
+        // Negative offset, spanning the end of the pre-data and start of the data
+        *buf.current_data_offset_mut() = -4;
+        *buf.current_length_mut() = 8;
+        assert_eq!(buf.current_data().as_ptr(), data_ptr.wrapping_sub(4));
+        assert_eq!(buf.current_data(), &[0xfc, 0xfd, 0xfe, 0xff, 0, 1, 2, 3]);
+
+        // Start of the pre-data
+        *buf.current_data_offset_mut() = -(PRE_DATA_SIZE as i16);
+        *buf.current_length_mut() = 2;
+        assert_eq!(
+            buf.current_data().as_ptr(),
+            data_ptr.wrapping_sub(PRE_DATA_SIZE)
+        );
+        assert_eq!(buf.current_data(), &[0x80, 0x81]);
+    }
 
     #[test]
     fn get_buffers() {
